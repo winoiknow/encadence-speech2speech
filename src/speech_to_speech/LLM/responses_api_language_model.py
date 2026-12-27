@@ -10,6 +10,7 @@ from typing import Any, Optional
 import httpx
 from nltk import sent_tokenize
 from openai import OpenAI, Stream
+from openai.types.chat import ChatCompletionChunk
 from openai.types.realtime.conversation_item import (
     RealtimeConversationItemAssistantMessage,
     RealtimeConversationItemFunctionCall,
@@ -28,7 +29,13 @@ from openai.types.responses import (
 )
 
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.LLM.chat import Chat, make_system_message, make_user_message
+from speech_to_speech.LLM.chat import (
+    Chat,
+    SupportedItem,
+    make_assistant_message,
+    make_system_message,
+    make_user_message,
+)
 from speech_to_speech.LLM.compaction_prompt import CompactGenerateFn, build_compactor
 from speech_to_speech.LLM.utils import remove_unspeechable, resolve_auto_language
 from speech_to_speech.LLM.voice_prompt import build_voice_system_prompt
@@ -55,10 +62,52 @@ _warmed = False
 _warmed_lock = threading.Lock()
 
 
+def _backend_is_hermes() -> bool:
+    """BACKEND_HERMES=True: Hermes keeps the history, so each call is one Hermes chat."""
+    return os.getenv("BACKEND_HERMES", "false").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _text_delta(event: Any) -> str:
+    """The reply text carried by one stream event of either API, or an empty string."""
+    if isinstance(event, ResponseTextDeltaEvent):
+        return event.delta
+    # Hermes' own events (tool progress, status) also parse as chunks, without choices.
+    if isinstance(event, ChatCompletionChunk) and event.choices:
+        return event.choices[0].delta.content or ""
+    return ""
+
+
+def _hermes_user_content(items: list[SupportedItem]) -> str | list[dict[str, Any]]:
+    """Merge the messages Hermes lacks into one: it reads only the last message of a request.
+
+    Usually that is just what the user said. It is more after a turn Hermes never received,
+    or when a reconnecting client replayed an earlier conversation, which is then labelled.
+    """
+    replayed = any(isinstance(i, RealtimeConversationItemAssistantMessage) for i in items)
+    lines: list[str] = []
+    images: list[dict[str, Any]] = []
+    for item in items:
+        parts: list[Any] = list(getattr(item, "content", None) or [])
+        text = "\n".join(p.text for p in parts if getattr(p, "text", None))
+        if replayed and item is not items[-1]:
+            text = f"{'Assistant' if isinstance(item, RealtimeConversationItemAssistantMessage) else 'User'}: {text}"
+        lines.append(text)
+        images += [
+            {"type": "image_url", "image_url": {"url": p.image_url}} for p in parts if getattr(p, "image_url", None)
+        ]
+    if replayed:
+        lines.insert(0, "Earlier in this conversation:")
+        lines.insert(-1, "\nNow:")
+    merged = "\n".join(lines).strip()
+    return [{"type": "text", "text": merged}, *images] if images else merged
+
+
 class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
     """
     Handles the language model part.
     """
+
+    backend_hermes = False
 
     def setup(
         self,
@@ -102,7 +151,17 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
             and base_url != "https://api.openai.com/v1"  # Only for other than OpenAI Official Server
             else None
         )
-        self.compactor = build_compactor(self._build_compaction_generate_fn()) if compact_history else None
+        self.backend_hermes = _backend_is_hermes()
+        logger.info(
+            "LLM history: %s",
+            "kept by Hermes (one chat per call)" if self.backend_hermes else "sent in full every turn",
+        )
+        # Hermes compacts the history it keeps; ours is not sent, so do not summarize it.
+        self.compactor = (
+            build_compactor(self._build_compaction_generate_fn())
+            if compact_history and not self.backend_hermes
+            else None
+        )
         self.warmup()
 
     def warmup(self) -> None:
@@ -175,6 +234,35 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
             full_instructions = build_voice_system_prompt(instructions)
             chat.add_item(make_system_message(full_instructions))
 
+    def _create_hermes_stream(self, active_chat: Chat) -> tuple[Stream[ChatCompletionChunk], list[SupportedItem]]:
+        """Start one turn of this call's Hermes chat; also return the items it carries.
+
+        Uses /v1/chat/completions rather than /v1/responses: with a session id Hermes loads
+        the history itself, and it stops the turn when we hang up. A /v1/responses turn runs
+        to its end after an interruption, and the next turn of the chat waits behind it.
+        """
+        system = active_chat.init_chat_message
+        instructions = "\n".join(p.text for p in system.content if p.text) if system else ""
+        items = active_chat.undelivered_items()
+        messages: list[Any] = []
+        if items:
+            if instructions:
+                messages.append({"role": "system", "content": instructions})
+            messages.append({"role": "user", "content": _hermes_user_content(items)})
+        else:
+            # A response requested with nothing new said (e.g. a greeting): the
+            # instructions are the prompt, as they are when the full history is sent.
+            messages.append({"role": "user", "content": instructions or "Continue."})
+        stream = self.client.chat.completions.create(
+            model=self.model_name,
+            messages=messages,
+            stream=True,
+            extra_headers={"X-Hermes-Session-Id": active_chat.conversation_id},
+            extra_body=self._extra_body,
+            timeout=self.request_timeout,
+        )
+        return stream, items
+
     def _generate(
         self,
         active_chat: Chat,
@@ -185,7 +273,8 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         response: Any,
         optional_kwargs: dict[str, Any],
     ) -> Iterator[LLMOut]:
-        api_response: Response | Stream[ResponseStreamEvent] | None = None
+        api_response: Response | Stream[ResponseStreamEvent] | Stream[ChatCompletionChunk] | None = None
+        sent_items: list[SupportedItem] = []
         tools: list[ResponseFunctionToolCall] = []
         clean_text = ""
         input_tokens = 0
@@ -196,25 +285,34 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         # generation — that is where the inference cost lives.
         LLM_LIMITER.acquire()
         try:
-            api_response = self.client.responses.create(
-                model=self.model_name,
-                input=active_chat.to_responses_api_chat(),
-                stream=self.stream,
-                extra_body=self._extra_body,
-                timeout=self.request_timeout,
-                **optional_kwargs,
-            )
+            if self.backend_hermes:
+                api_response, sent_items = self._create_hermes_stream(active_chat)
+            else:
+                api_response = self.client.responses.create(
+                    model=self.model_name,
+                    input=active_chat.to_responses_api_chat(),
+                    stream=self.stream,
+                    extra_body=self._extra_body,
+                    timeout=self.request_timeout,
+                    **optional_kwargs,
+                )
             if isinstance(api_response, Stream):
                 cancelled = False
                 printable_text = ""
                 sentence_batch: list[str] = []
                 for raw_event in api_response:
+                    # Hermes has the turn once it streams. Checked ahead of cancellation:
+                    # an interrupted turn is still in its history.
+                    if sent_items:
+                        original_chat.mark_delivered(sent_items)
+                        sent_items = []
                     if gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen):
                         logger.info("LLM generation cancelled (interruption)")
                         cancelled = True
                         break
-                    if isinstance(raw_event, ResponseTextDeltaEvent):
-                        new_text = remove_unspeechable(raw_event.delta)
+                    delta = _text_delta(raw_event)
+                    if delta:
+                        new_text = remove_unspeechable(delta)
                         clean_text += new_text
                         printable_text += new_text
                         sentences = sent_tokenize(printable_text)
@@ -230,6 +328,14 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                                     )
                                     sentence_batch = []
                             printable_text = sentences[-1]
+                    elif isinstance(raw_event, ChatCompletionChunk):
+                        # Hermes runs its own tools; it only reports their progress.
+                        extra = raw_event.model_extra or {}
+                        if extra.get("tool") and extra.get("status") == "running":
+                            logger.info("Hermes tool: %s", extra["tool"])
+                        if raw_event.usage:
+                            input_tokens = raw_event.usage.prompt_tokens or 0
+                            output_tokens = raw_event.usage.completion_tokens or 0
                     elif isinstance(raw_event, ResponseOutputItemDoneEvent):
                         if isinstance(raw_event.item, ResponseFunctionToolCall):
                             raw_event.item.call_id = _generate_id("call")
@@ -264,6 +370,9 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                             input_tokens = usage.input_tokens or 0
                             output_tokens = usage.output_tokens or 0
                 if not cancelled:
+                    if self.backend_hermes and clean_text.strip():
+                        reply = original_chat.add_item(make_assistant_message(clean_text))
+                        original_chat.mark_delivered([reply])
                     if printable_text.strip():
                         sentence_batch.append(printable_text.strip())
                     remaining = " ".join(sentence_batch)

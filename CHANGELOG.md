@@ -4,6 +4,33 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [0.7.0] — 2026-12-26
+
+### Added
+
+- **`BACKEND_HERMES`: each call is one Hermes chat.** Until now every turn showed up in
+  Hermes as a separate chat. Off by default; with `False` nothing changes.
+
+### Behaviour with `BACKEND_HERMES=True`
+
+- Hermes keeps the history. s2s sends the system prompt and only the messages Hermes
+  doesn't have yet, instead of the recent conversation on every turn. A turn that never
+  reached Hermes is sent with the next one.
+- Requests go to `/v1/chat/completions` with an `X-Hermes-Session-Id` per connection,
+  instead of `/v1/responses`. Hermes requires an API key for this.
+- **Interrupting a reply stops the turn in Hermes.** On `/v1/responses` Hermes finishes the
+  turn in the background, and later turns in the same chat would wait for it.
+- Hermes' own tool calls are no longer forwarded to the client. The s2s log shows their
+  names as `Hermes tool: …`.
+- s2s does not compact the history, since Hermes does.
+
+### Known limit
+
+- An interruption while a tool runs silently takes effect when the tool returns. This
+  applies to both settings.
+
+---
+
 ## [0.6.0] — 2026-12-25
 
 ### Changed

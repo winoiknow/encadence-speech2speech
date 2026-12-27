@@ -244,6 +244,7 @@ means for multi-turn memory.)
 | `LLM_BASE_URL` | *(OpenAI)* | LLM server base URL |
 | `LLM_API_KEY` | *(none)* | Auth key |
 | `LLM_MODEL` | `hermes-agent` | Model id sent every request — must match what the server expects |
+| `BACKEND_HERMES` | `false` | `True` only for Hermes: it keeps the history, each call is one Hermes chat, and only new messages are sent. `False` sends the full history every turn |
 | `LLM_REQUEST_TIMEOUT_S` | `60` | Read timeout (s) between stream chunks. Agent tool loops can stream nothing for tens of seconds — keep this above your slowest turn. |
 | `S2S_LLM_WARMUP_PER_SESSION` | `0` | The warmup round-trip runs **once per process** by default (warmed at startup; reconnects skip it). Set `1` to warm on every session build — only needed if the remote model goes cold between turns. |
 
@@ -397,7 +398,8 @@ for **any** Realtime client:
    reaching the container — see §3.1's Compose gotcha, or you have a local in-process
    model forcing 1).
 3. **A first turn** — connect a client, speak, and watch the log: a `session.created`,
-   the transcribe POST (`/v1/audio/transcriptions`), the LLM POST (`/v1/responses`),
+   the transcribe POST (`/v1/audio/transcriptions`), the LLM POST (`/v1/responses`,
+   or `/v1/chat/completions` with `BACKEND_HERMES=True`),
    the TTS stream, and audio deltas back to the client.
 4. **Speaker-id (if on)** — a `/v1/identify` POST appears alongside the transcribe,
    and a confident match prefixes the transcript with the configured tag.
