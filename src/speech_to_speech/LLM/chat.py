@@ -109,6 +109,11 @@ class Chat:
         self._shutdown = threading.Event()
         self._gen_counter = 0
 
+        # Server-side history (BACKEND_HERMES): the session id of this call's
+        # chat, and the ids of the items the backend already holds.
+        self.conversation_id: str = _generate_id("s2s")
+        self._delivered_ids: set[str] = set()
+
     # ── Internal mutators (caller holds _lock) ─────────────────
 
     def _evict_oldest_turn(self) -> None:
@@ -403,7 +408,29 @@ class Chat:
             clone.buffer = list(self.buffer)
             clone._pending_tool_calls = dict(self._pending_tool_calls)
             clone._user_turn_count = self._user_turn_count
+            clone.conversation_id = self.conversation_id
+            clone._delivered_ids = set(self._delivered_ids)
             return clone
+
+    # ── Server-side history (BACKEND_HERMES) ───────────────────
+
+    def undelivered_items(self) -> list[SupportedItem]:
+        """Messages the backend does not hold yet, oldest first.
+
+        Tool items are left out: Hermes runs its own tools and already has their results.
+        """
+        with self._lock:
+            return [
+                item
+                for item in self.buffer
+                if isinstance(item, (RealtimeConversationItemUserMessage, RealtimeConversationItemAssistantMessage))
+                and item.id not in self._delivered_ids
+            ]
+
+    def mark_delivered(self, items: list[SupportedItem]) -> None:
+        """Record *items* as held by the backend, so later turns do not send them again."""
+        with self._lock:
+            self._delivered_ids.update(item.id for item in items if item.id)
 
     def reset(self) -> None:
         """Clear all conversation state. Cancels any in-flight compaction splice."""
@@ -414,6 +441,8 @@ class Chat:
             self.init_chat_message = None
             self._pending_tool_calls = {}
             self._user_turn_count = 0
+            self.conversation_id = _generate_id("s2s")
+            self._delivered_ids = set()
 
     def close(self) -> None:
         """Permanently shut down the chat. In-flight compaction splice is suppressed.

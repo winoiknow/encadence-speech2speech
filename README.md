@@ -178,6 +178,7 @@ Streams over MiniMax's T2A v2 **WebSocket** (stdlib client, no extra dependency)
 | `--responses_api_base_url` | `LLM_BASE_URL` | *(OpenAI)* | LLM server base URL |
 | `--responses_api_api_key` | `LLM_API_KEY` | *(none)* | Auth key |
 | `--model_name` | `LLM_MODEL` | `hermes-agent` | Model identifier sent in every request — must match what the server expects (e.g. `hermes-agent` for Hermes Agent API) |
+| *(env only)* | `BACKEND_HERMES` | `false` | `True` only for Hermes: Hermes keeps the history, each call is one Hermes chat, and only new messages are sent, to `/v1/chat/completions`. `False` sends the full history to `/v1/responses` every turn (any backend) |
 | `--responses_api_request_timeout_s` | `LLM_REQUEST_TIMEOUT_S` | `60` | Read timeout (s) between stream chunks. Agent backends running tool loops can stream nothing for tens of seconds — keep this above the slowest expected turn |
 
 > **Note on API key separation:** `STT_OPENAI_API_KEY`, `TTS_OPENAI_API_KEY`, and the LLM key are intentionally independent. None falls back to `OPENAI_API_KEY`.
