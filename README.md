@@ -31,7 +31,7 @@ See the [Install & Configuration Guide](docs/INSTALL_AND_CONFIGURATION.md) and [
 | Component | Original | This fork |
 |---|---|---|
 | STT | Loads Whisper / Parakeet / Paraformer locally | `--stt openai-remote` — HTTP POST to any OpenAI-compatible `/v1/audio/transcriptions` endpoint |
-| TTS | Loads Qwen3 / Pocket / Kokoro / ChatTTS locally | `TTS_SOURCE` toggle: `openai-remote` (F5-TTS `/v1/audio/speech/stream`), `elevenlabs` (cloud), or `minimax` (T2A v2 WebSocket, streaming pcm@16k, voice cloning) |
+| TTS | Loads Qwen3 / Pocket / Kokoro / ChatTTS locally | `TTS_SOURCE` toggle: `openai-remote` (OpenAI-compatible `/v1/audio/speech/stream`), `elevenlabs` (cloud), or `minimax` (T2A v2 WebSocket, streaming pcm@16k, voice cloning) |
 | LLM | Local transformers or OpenAI Responses API | Unchanged — uses `--llm_backend responses-api` pointed at your Hermes / vLLM / compatible server |
 | Deployment | No Docker target for CPU-only remote mode | `Dockerfile` + `docker-compose.yml` — CPU-only, no CUDA, no model weights in image |
 
@@ -48,7 +48,7 @@ Three services must be reachable on your network:
 | Service | Expected API | Default port used here |
 |---|---|---|
 | Whisper STT | OpenAI-compatible `POST /v1/audio/transcriptions` | 8000 |
-| F5-TTS ([winoiknow/openai-f5-tts](https://github.com/winoiknow/openai-f5-tts)) | `POST /v1/audio/speech/stream` → chunked raw 16 kHz int16 PCM | 8880 |
+| TTS | OpenAI-compatible `POST /v1/audio/speech/stream` → chunked raw int16 PCM | 8880 |
 | LLM (Hermes / vLLM / any) | OpenAI-compatible `POST /v1/responses` or `POST /v1/chat/completions` | 7860 |
 
 ### Docker Compose (recommended)
@@ -118,22 +118,22 @@ Pick where speech is synthesized. In the Compose file `TTS_SOURCE` drives the `-
 
 | `TTS_SOURCE` | Handler | Use when |
 |---|---|---|
-| `openai-remote` *(default)* | `RemoteOpenAITTSHandler` → any `/v1/audio/speech/stream` endpoint (F5-TTS) | You run an on-prem / self-hosted TTS server |
+| `openai-remote` *(default)* | `RemoteOpenAITTSHandler` → any OpenAI-compatible `/v1/audio/speech/stream` endpoint | You run an on-prem / self-hosted TTS server |
 | `elevenlabs` | `ElevenLabsTTSHandler` → ElevenLabs cloud TTS | No on-site TTS server; you have an ElevenLabs subscription |
 | `minimax` | `MiniMaxTTSHandler` → MiniMax T2A v2 WebSocket | You need **voice cloning** with low latency (~0.5 s TTFB, streaming pcm@16k) |
 
-#### TTS — `openai-remote` (F5-TTS `/v1/audio/speech/stream`)
+#### TTS — `openai-remote` (OpenAI-compatible `/v1/audio/speech/stream`)
 
 | CLI flag | Env var | Default | Description |
 |---|---|---|---|
-| `--tts_openai_base_url` | `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | F5-TTS server base URL |
+| `--tts_openai_base_url` | `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | TTS server base URL |
 | `--tts_openai_api_key` | `TTS_OPENAI_API_KEY` | `sk-unused` | Auth key |
 | `--tts_openai_voice` | `TTS_OPENAI_VOICE` | `default` | Voice name |
 | `--tts_openai_model` | `TTS_OPENAI_MODEL` | `tts-1` | Model name sent in TTS requests |
 
 #### TTS — `elevenlabs` (ElevenLabs cloud)
 
-Streams from `POST /v1/text-to-speech/{voice_id}/stream` over `httpx`, decodes to 16 kHz int16 PCM, and honors barge-in exactly like the F5 handler (early-aborts the upstream stream on cancellation). Args are read from the environment — no CLI flags needed; just set `TTS_SOURCE=elevenlabs` and the keys below.
+Streams from `POST /v1/text-to-speech/{voice_id}/stream` over `httpx`, decodes to 16 kHz int16 PCM, and honors barge-in exactly like the openai-remote handler (early-aborts the upstream stream on cancellation). Args are read from the environment — no CLI flags needed; just set `TTS_SOURCE=elevenlabs` and the keys below.
 
 | Env var | Default | Description |
 |---|---|---|
@@ -187,7 +187,7 @@ Streams over MiniMax's T2A v2 **WebSocket** (stdlib client, no extra dependency)
 
 ## Barge-in / Cancellation
 
-When the user speaks while the assistant is replying, the pipeline's `CancelScope` increments its generation counter. The TTS handler detects this on its next byte read, returns immediately from the generator, and the `httpx` streaming context manager exits — sending TCP FIN to the F5-TTS server and stopping upstream generation. No stale audio is sent to the client after cancellation.
+When the user speaks while the assistant is replying, the pipeline's `CancelScope` increments its generation counter. The TTS handler detects this on its next byte read, returns immediately from the generator, and the `httpx` streaming context manager exits — sending TCP FIN to the TTS server and stopping upstream generation. No stale audio is sent to the client after cancellation.
 
 Barge-in also works during the "thinking" gap (after the user stops speaking, before the first audio): the response lifecycle opens at turn start, so new speech cancels the in-flight LLM generation instead of queuing a second response behind it.
 

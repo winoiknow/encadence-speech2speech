@@ -50,7 +50,7 @@ particular client.
         └──────────────────────────────────────────────┘
             │              │                  │
             ▼              ▼                  ▼
-     STT  /v1/audio/  LLM /v1/responses  TTS  F5 /v1/audio/speech/stream
+     STT  /v1/audio/  LLM /v1/responses  TTS  /v1/audio/speech/stream
      transcriptions   (Hermes/vLLM/…)    or ElevenLabs / MiniMax (WS)
             ▲
             └─ speaker-id /v1/identify (optional, concurrent with STT)
@@ -72,7 +72,7 @@ Three external services must be reachable from the s2s host. The ports below are
 | Service | Expected API | Example |
 |---|---|---|
 | **STT** (Whisper-compatible) | `POST /v1/audio/transcriptions` (multipart, returns `verbose_json`) | `http://stt-host:8000` |
-| **TTS** | F5-TTS `POST /v1/audio/speech/stream` (chunked 16 kHz int16 PCM) **or** ElevenLabs cloud **or** MiniMax T2A v2 WebSocket | `http://tts-host:8880` |
+| **TTS** | OpenAI-compatible `POST /v1/audio/speech/stream` (chunked int16 PCM; the `X-Sample-Rate` header gives the rate, 16 kHz if missing) **or** ElevenLabs cloud **or** MiniMax T2A v2 WebSocket | `http://tts-host:8880` |
 | **LLM** | OpenAI-compatible `POST /v1/responses` (or `/v1/chat/completions`) | `http://llm-host:11434/v1` |
 
 Multi-session (`S2S_MAX_SESSIONS > 1`) is **only** valid when STT, TTS, and LLM are
@@ -184,15 +184,17 @@ OpenAI-compatible transcription endpoint.
 
 | `TTS_SOURCE` | Backend | Use when |
 |---|---|---|
-| `openai-remote` *(default)* | F5-TTS `/v1/audio/speech/stream` | You self-host a TTS server |
+| `openai-remote` *(default)* | OpenAI-compatible `/v1/audio/speech/stream` | You self-host a TTS server |
 | `elevenlabs` | ElevenLabs cloud | No on-site TTS; you have an ElevenLabs plan |
 | `minimax` | MiniMax T2A v2 WebSocket | You need **voice cloning** at low latency (~0.27 s warm TTFB) |
 
-**openai-remote (F5-TTS):**
+**openai-remote (OpenAI-compatible):**
+
+The server must offer `/v1/audio/speech/stream`; plain `/v1/audio/speech` isn't used.
 
 | Env var | Default | Description |
 |---|---|---|
-| `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | F5-TTS base URL |
+| `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | TTS server base URL |
 | `TTS_OPENAI_API_KEY` | `sk-unused` | Auth key |
 | `TTS_OPENAI_VOICE` | `default` | Voice name |
 | `TTS_OPENAI_MODEL` | `tts-1` | Model name sent in TTS requests |
@@ -330,7 +332,7 @@ expected client count plus headroom.
 
 The `*_MAX_CONCURRENCY` caps let N sessions queue fairly behind a busy endpoint
 instead of melting it; tune alongside the external service's own concurrency
-(Whisper batch slots, F5 instances, Hermes workers). See `LATENCY.md` §7.
+(Whisper batch slots, TTS workers, Hermes workers). See `LATENCY.md` §7.
 
 **Conversation memory note.** A fresh per-connection chat is created at connect.
 If a client opens a new WebSocket per turn, each turn starts with an empty chat
@@ -379,6 +381,7 @@ for **any** Realtime client:
 |---|---|---|
 | `LOG_LEVEL` | `info` | uvicorn/app log level |
 | `DEBUG_MODE` | `off` | `on` re-enables verbose diagnostics (VAD heartbeat, audio-drop and TTS-timing logs). Leave off for clean production logs; turn on to tune AEC/VAD. |
+| `LOG_SPEECH` | `off` | `on` writes what people say and the replies to the log. `LOG_LEVEL=debug` can also contain speech. |
 
 ---
 
@@ -392,7 +395,7 @@ for **any** Realtime client:
    Pre-warmed remote LLM in … ms                        (responses-api)
    WebSocket keepalive: ping every 20s, 60s pong timeout
    ```
-2. **Session roster** — `curl http://HOST:8765/v1/sessions` returns
+2. **Session roster** — `curl -H "Authorization: Bearer $SERVER_API_KEY" http://HOST:8765/v1/sessions` returns
    `{"count":0,"max_sessions":N,"sessions":[]}`. Confirm `max_sessions` matches your
    `S2S_MAX_SESSIONS` (if it shows `1` despite a higher setting, the var isn't
    reaching the container — see §3.1's Compose gotcha, or you have a local in-process
@@ -407,6 +410,8 @@ for **any** Realtime client:
 ---
 
 ## 6. Observability
+
+With `SERVER_API_KEY` set, both need `Authorization: Bearer <key>`, otherwise they answer 401.
 
 | Endpoint | Returns |
 |---|---|

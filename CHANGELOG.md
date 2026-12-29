@@ -4,6 +4,25 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [0.7.1] — 2026-12-29
+
+### Fixed
+
+- **Devices that connected at nearly the same time could get each other's cancel control.**
+  Interrupting one could then cut off the other's reply. What people said never crossed over.
+- **`/v1/sessions` and `/v1/usage` answered without a key.** With `SERVER_API_KEY` set they now
+  need it (`Authorization: Bearer <key>`), otherwise they answer 401. **Update any monitor that
+  reads them.**
+
+### Changed
+
+- **What people say, and the replies, no longer go to the log.** `LOG_SPEECH=on` brings them back.
+  `LOG_LEVEL=debug` can still contain speech, and so can older logs.
+- `openai-remote` is described as OpenAI-compatible instead of F5-TTS. In `bench_tts.py`,
+  `--engine f5` is now `--engine openai-remote`.
+
+---
+
 ## [0.7.0] — 2026-12-26
 
 ### Added

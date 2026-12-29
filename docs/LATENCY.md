@@ -34,7 +34,7 @@ sub-second. Two of the big levers are in s2s's hands.
 cd speech2speech && set -a && . .env && set +a
 python3 scripts/bench_tts.py --engine both --iters 5
 ```
-`bench_tts.py` reports **TTFB**, total, audio seconds, and RTF for F5 and
+`bench_tts.py` reports **TTFB**, total, audio seconds, and RTF for the OpenAI-compatible endpoint and
 ElevenLabs across a greeting / one-sentence / three-sentence payload. TTFB is the
 number that drives perceived latency; the three-sentence row is the current
 `stream_batch_sentences=3` unit.
@@ -56,7 +56,7 @@ Time from "Speech ended" to the first audio delta = the number we're minimizing.
 |---|---|---|---|
 | Sentence batch | `STREAM_BATCH_SENTENCES` | `3` | sentences buffered before the first TTS batch; **lower = lower TTFB**, more/shorter TTS calls |
 | TTS engine | `TTS_SOURCE` | `openai-remote` | `elevenlabs` may have far lower TTFB — measure |
-| TTS speed (F5) | `TTS_OPENAI_SPEED` | `1.0` | — |
+| TTS speed (openai-remote) | `TTS_OPENAI_SPEED` | `1.0` | — |
 | Response-done tail | `S2S_RESPONSE_DONE_TAIL_MS` | `400` | end-of-turn hold, not first-audio |
 | Turn-end silence | AVA `turn_detection.silence_duration_ms` | 700–900 | per-turn fixed wait before STT |
 
@@ -158,7 +158,7 @@ From the upstream HuggingFace pipeline this fork is based on:
   runaway-turn bug; a local streaming STT avoids that.)
 - **Semantic endpointing** — a small turn-complete classifier on partials to cut
   the fixed VAD silence wait without cutting callers off.
-- **Connection warmth** — confirm httpx keep-alive reuse to F5/whisper/LLM so
+- **Connection warmth** — confirm httpx keep-alive reuse to TTS/whisper/LLM so
   each call doesn't pay TLS/connect setup.
 
 Re-engage these once §4 has hard numbers showing which stage actually dominates
@@ -170,7 +170,7 @@ on this deployment.
 
 s2s now serves up to `S2S_MAX_SESSIONS` concurrent realtime sessions in one
 process (remote profile only; local in-process models force `1`). N sessions ⇒
-up to N concurrent turns hitting the *same* shared STT/F5/Hermes endpoints, so
+up to N concurrent turns hitting the *same* shared STT/TTS/Hermes endpoints, so
 first-audio latency degrades as concurrency rises. The job of this section is to
 **measure that curve on real hardware and document the recommended cap from its
 knee** — the point where p95 first-audio crosses your latency budget.
@@ -193,7 +193,7 @@ number) per turn.
 #### Prerequisites (have these ready before you start)
 
 1. Your three remote inference endpoints are already running and reachable from
-   the server host: a Whisper-compatible STT, an F5/OpenAI-compatible TTS (or
+   the server host: a Whisper-compatible STT, an OpenAI-compatible TTS (or
    ElevenLabs/MiniMax), and an OpenAI-compatible LLM. You know each one's URL.
 2. This repo is checked out on the server host, and Docker + the Docker Compose
    plugin are installed there.
@@ -222,7 +222,7 @@ STT_OPENAI_BASE_URL=http://192.168.1.10:8000
 STT_OPENAI_API_KEY=sk-unused
 STT_OPENAI_MODEL=Systran/faster-whisper-large-v3
 
-# TTS — your F5/OpenAI-compatible endpoint (or set TTS_SOURCE=elevenlabs/minimax
+# TTS — your OpenAI-compatible endpoint (or set TTS_SOURCE=elevenlabs/minimax
 # and fill that block instead)
 TTS_SOURCE=openai-remote
 TTS_OPENAI_BASE_URL=http://192.168.1.10:8880
@@ -263,7 +263,7 @@ Leave this terminal running (it streams the server log). It listens on
 In a second terminal on the server host:
 
 ```bash
-curl -s localhost:8765/v1/sessions
+curl -s -H "Authorization: Bearer $SERVER_API_KEY" localhost:8765/v1/sessions
 ```
 
 Expected output (the important part is `"max_sessions":8`):
@@ -353,7 +353,7 @@ Off-box (different machine / WSL) you can't read the server's `/proc`, so omit
 
 - **What IP to use:** on the server host run `hostname -I` and take the first
   address (e.g. `192.168.1.50`). Use that as `--host` from the load box.
-- **Reachability:** from the load box, `curl -s http://SERVER_IP:8765/v1/sessions`
+- **Reachability:** from the load box, `curl -s -H "Authorization: Bearer $SERVER_API_KEY" http://SERVER_IP:8765/v1/sessions`
   must return the JSON from Step 3. If it hangs or refuses, port 8765 is blocked —
   open it in the server host's firewall (e.g. `sudo ufw allow 8765/tcp`).
 - **WSL specifics:** if the server runs in Docker Desktop on the *same* Windows
@@ -403,7 +403,7 @@ practical recommendation is set from expected client count, not this knee — se
    first-audio stays within budget** *and* whose success rate is 100% — beyond
    it, turns queue behind the shared endpoints and latency knees up.
 3. Pair the cap with the external services' own concurrency (Whisper batch slots,
-   F5 instance count, Hermes worker pool). If the endpoints saturate before s2s
+   TTS worker count, Hermes worker pool). If the endpoints saturate before s2s
    does, set the per-service caps (`STT_MAX_CONCURRENCY` / `TTS_MAX_CONCURRENCY` /
    `LLM_MAX_CONCURRENCY`, default unlimited) so s2s queues fairly — with the
    early `response.created` + `s2s.keepalive` already shipped, a queued turn still

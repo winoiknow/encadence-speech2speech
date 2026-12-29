@@ -2,6 +2,7 @@ import logging
 from queue import Queue
 from threading import Event
 
+from speech_to_speech import debug
 from speech_to_speech.api.openai_realtime.runtime_config import RuntimeConfig
 from speech_to_speech.pipeline.events import PartialTranscriptionEvent, TranscriptionCompletedEvent
 from speech_to_speech.pipeline.messages import GenerateResponseRequest, PartialTranscription, Transcription
@@ -59,7 +60,8 @@ def test_non_empty_final_transcription_still_triggers_legacy_generation():
     assert not should_listen.is_set()
 
 
-def test_non_empty_final_transcription_logs_full_text_at_info(caplog):
+def test_non_empty_final_transcription_logs_full_text_when_enabled(monkeypatch, caplog):
+    monkeypatch.setattr(debug, "LOG_SPEECH", True)
     notifier = _notifier()
     transcript = "hello " * 30
 

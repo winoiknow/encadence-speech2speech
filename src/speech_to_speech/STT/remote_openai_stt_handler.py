@@ -12,15 +12,14 @@ from typing import Any, Iterator
 
 import httpx
 import numpy as np
-from rich.console import Console
 
 from speech_to_speech.baseHandler import BaseHandler
+from speech_to_speech.debug import print_speech
 from speech_to_speech.pipeline.handler_types import STTIn, STTOut
 from speech_to_speech.pipeline.messages import Transcription
 from speech_to_speech.utils.concurrency import STT_LIMITER
 
 logger = logging.getLogger(__name__)
-console = Console()
 
 SAMPLE_RATE = 16000
 
@@ -153,7 +152,7 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
                     "speaker: decision=%s id=%s score=%.3f", speaker.decision, speaker.speaker_id, speaker.score
                 )
 
-        console.print(f"[yellow]USER: {pred_text}")
+        print_speech("USER", pred_text)
         # Carry the raw turn WAV forward only when diarization is on, so the service
         # layer can diarize off the hot path and emit a correction. None otherwise.
         audio_wav = wav_bytes if self.diarize_enabled else None

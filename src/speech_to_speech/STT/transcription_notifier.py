@@ -5,6 +5,7 @@ from queue import Queue
 from threading import Event
 from typing import Iterator, Union
 
+from speech_to_speech import debug
 from speech_to_speech.api.openai_realtime.runtime_config import RuntimeConfig
 from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.LLM.chat import make_user_message
@@ -92,10 +93,11 @@ class TranscriptionNotifier(BaseHandler[STTOut, Union[STTOut, LLMIn]]):
                 logger.debug("Empty transcription completed; listening re-enabled")
             return
 
-        if language_code:
-            logger.info("Transcription completed (language=%s): %s", language_code, transcript)
-        else:
-            logger.info("Transcription completed: %s", transcript)
+        logger.info(
+            "Transcription completed (language=%s): %s",
+            language_code,
+            transcript if debug.LOG_SPEECH else f"{len(raw)} characters",
+        )
 
         if self.runtime_config is not None:
             self.runtime_config.chat.add_item(make_user_message(transcript))

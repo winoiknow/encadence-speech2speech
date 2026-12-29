@@ -11,17 +11,15 @@ from time import perf_counter
 from typing import Iterator
 
 import numpy as np
-from rich.console import Console
 
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.debug import DEBUG_MODE
+from speech_to_speech.debug import DEBUG_MODE, print_speech
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.utils.ws_client import WSClient
 
 logger = logging.getLogger(__name__)
-console = Console()
 
 SAMPLE_RATE = 16000  # MiniMax pcm @ 16000 == pipeline rate (no resample)
 BYTES_PER_SAMPLE = 2  # int16
@@ -53,7 +51,7 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
     frame as it arrives** (streaming-first — never buffers the whole clip), which
     is what keeps time-to-first-audio ~0.5 s.
 
-    A sibling to the F5/ElevenLabs handlers with the same barge-in contract: on
+    A sibling to the openai-remote/ElevenLabs handlers with the same barge-in contract: on
     ``cancel_scope.is_stale`` the WebSocket is closed immediately, stopping
     upstream synthesis. v1 connects per utterance (~0.5 s cold TTFB); a warm
     persistent connection (~0.27 s) is a future optimization.
@@ -112,7 +110,7 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         if not text:
             return
 
-        console.print(f"[green]ASSISTANT: {text}")
+        print_speech("ASSISTANT", text)
         logger.debug("MiniMaxTTS: synthesising %d chars", len(text))
 
         ws: WSClient | None = None

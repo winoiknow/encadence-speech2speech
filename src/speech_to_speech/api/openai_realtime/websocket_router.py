@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hmac
 import logging
 import os
 import threading
@@ -12,7 +13,7 @@ from threading import Event as ThreadingEvent
 from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from openai.types.realtime import (
     ConversationItemCreateEvent,
     InputAudioBufferAppendEvent,
@@ -52,7 +53,7 @@ PIPELINE_BYTES_PER_SAMPLE = 2
 # playout). Small batches keep the measured rate ≈ the true rate, matching how the
 # real OpenAI server streams audio.
 MAX_AUDIO_BATCH_BYTES = PIPELINE_SAMPLE_RATE * PIPELINE_BYTES_PER_SAMPLE * 20 // 1000  # 20 ms = 640 bytes
-# Real-time pacing of outbound audio. F5-TTS returns a whole clip at once, so
+# Real-time pacing of outbound audio. A TTS server may return a whole clip at once, so
 # without this s2s dumps the entire response in ~150 ms then sends response.done
 # immediately; real-time consumers (e.g. AVA over AudioSocket) play ~one frame,
 # then finalize on response.done and drop the rest. Pace so response.done lands
@@ -257,17 +258,25 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
 
+    def _authorized(auth_header: str) -> bool:
+        """True if the header carries SERVER_API_KEY, or if no key is configured."""
+        if not server_api_key:
+            return True
+        scheme, _, token = auth_header.partition(" ")
+        return scheme.lower() == "bearer" and hmac.compare_digest(token.encode(), server_api_key.encode())
+
+    async def require_key(request: Request) -> None:
+        if not _authorized(request.headers.get("authorization", "")):
+            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+
     @app.websocket("/v1/realtime")
     async def realtime_endpoint(ws: WebSocket) -> None:
         await ws.accept()
 
-        if server_api_key:
-            auth_header = ws.headers.get("authorization", "")
-            scheme, _, token = auth_header.partition(" ")
-            if scheme.lower() != "bearer" or token != server_api_key:
-                logger.warning("Rejected connection: invalid or missing Bearer token")
-                await ws.close(code=4001, reason="Unauthorized")
-                return
+        if not _authorized(ws.headers.get("authorization", "")):
+            logger.warning("Rejected connection: invalid or missing Bearer token")
+            await ws.close(code=4001, reason="Unauthorized")
+            return
 
         session_id = service.register()
 
@@ -438,11 +447,11 @@ def create_app(
                 _shutdown_pipeline_async(session_id, pipeline)
             logger.info(f"Client {session_id} removed")
 
-    @app.get("/v1/usage")
+    @app.get("/v1/usage", dependencies=[Depends(require_key)])
     async def usage_endpoint() -> dict[str, Any]:
         return service.get_usage()
 
-    @app.get("/v1/sessions")
+    @app.get("/v1/sessions", dependencies=[Depends(require_key)])
     async def sessions_endpoint() -> dict[str, Any]:
         """Live session roster: one entry per connected session with its coarse
         state, age, idle time, turn count and per-session usage."""

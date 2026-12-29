@@ -12,6 +12,7 @@ from threading import Event as ThreadingEvent
 
 import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from speech_to_speech.api.openai_realtime.service import CHUNK_SIZE_BYTES, RealtimeService
 from speech_to_speech.api.openai_realtime.websocket_router import create_app
@@ -708,10 +709,10 @@ def _recv_until(ws, target_type: str, limit: int = 10) -> dict:
     raise AssertionError(f"{target_type} not received within {limit} events")
 
 
-def _multi_app(factory, max_sessions: int):
+def _multi_app(factory, max_sessions: int, server_api_key: str | None = None):
     service = RealtimeService()
     stop_event = ThreadingEvent()
-    app = create_app(service, factory, stop_event, max_sessions=max_sessions)
+    app = create_app(service, factory, stop_event, server_api_key=server_api_key, max_sessions=max_sessions)
     return app, service
 
 
@@ -883,6 +884,27 @@ class TestObservability:
                         assert s["state"] in {"idle", "listening", "thinking", "speaking"}
                         assert s["connected_s"] >= 0
                         assert "usage" in s and "turns" in s
+
+    @pytest.mark.parametrize("path", ["/v1/sessions", "/v1/usage"])
+    def test_status_endpoints_need_the_server_key(self, path):
+        app, _service = _multi_app(IndependentSessionStubFactory(), max_sessions=1, server_api_key="right-key")
+        with TestClient(app) as client:
+            for headers in ({}, {"Authorization": "Bearer wrong-key"}, {"Authorization": "Basic right-key"}):
+                response = client.get(path, headers=headers)
+                assert response.status_code == 401
+                assert response.json() == {"detail": "Unauthorized"}
+            assert client.get(path, headers={"Authorization": "Bearer right-key"}).status_code == 200
+
+    def test_connection_needs_the_server_key(self):
+        app, _service = _multi_app(IndependentSessionStubFactory(), max_sessions=1, server_api_key="right-key")
+        with TestClient(app) as client:
+            for headers in ({}, {"Authorization": "Bearer wrong-key"}):
+                with client.websocket_connect("/v1/realtime", headers=headers) as ws:
+                    with pytest.raises(WebSocketDisconnect) as closed:
+                        ws.receive_json()
+                    assert closed.value.code == 4001
+            with client.websocket_connect("/v1/realtime", headers={"Authorization": "Bearer right-key"}) as ws:
+                assert ws.receive_json()["type"] == "session.created"
 
     def test_session_state_reflects_response_lifecycle(self):
         factory = IndependentSessionStubFactory()

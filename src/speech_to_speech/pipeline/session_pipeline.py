@@ -16,7 +16,7 @@ import copy
 import logging
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from queue import Queue
 from threading import Event
 from typing import Any
@@ -295,13 +295,12 @@ class HandlerFactory:
         scope/echo-canceller + the six core handlers, with **no** comms handler
         (the server is shared infra, built once by :meth:`build_realtime_server`).
 
-        Called per WebSocket connect. The shared handler-arg objects are mutated
-        with this session's ``cancel_scope`` / ``text_output`` queue right before
-        the handlers are constructed; with the single-session guard still in
-        place (Phase B) only one pipeline exists at a time, so this is safe.
-        Per-session arg isolation lands with the guard lift in Phase C.
+        Called per WebSocket connect, off the event loop, so several builds can run
+        at once. Each works on its own copy of the settings: the session's
+        ``cancel_scope`` and ``text_output`` queue are passed through them, and on
+        shared objects a parallel build would hand them to the wrong session.
         """
-        args = self.args
+        args = ParsedArguments(**{f.name: copy.copy(getattr(self.args, f.name)) for f in fields(self.args)})
         module_kwargs = args.module_kwargs
         speaker_args = self.speaker_args
         speaker_client = self.speaker_client

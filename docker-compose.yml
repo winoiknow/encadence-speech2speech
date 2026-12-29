@@ -17,10 +17,10 @@ services:
       STT_OPENAI_MODEL: ${STT_OPENAI_MODEL:-Systran/faster-whisper-large-v3}
       STT_OPENAI_LANGUAGE: ${STT_OPENAI_LANGUAGE:-en}
 
-      # ── TTS source toggle: "openai-remote" (default, F5 /stream) or "elevenlabs" ──
+      # ── TTS source toggle: "openai-remote" (default), "elevenlabs" or "minimax" ──
       TTS_SOURCE: ${TTS_SOURCE:-openai-remote}
 
-      # ── TTS: openai-remote (F5-TTS streaming /v1/audio/speech/stream) ──
+      # ── TTS: openai-remote (OpenAI-compatible, /v1/audio/speech/stream) ──
       TTS_OPENAI_BASE_URL: ${TTS_OPENAI_BASE_URL:-http://host.docker.internal:8880}
       TTS_OPENAI_API_KEY: ${TTS_OPENAI_API_KEY:-sk-unused}
       TTS_OPENAI_VOICE: ${TTS_OPENAI_VOICE:-default}
@@ -84,6 +84,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Re-enable verbose diagnostics (VAD heartbeat, drop/TTS timing logs)
       DEBUG_MODE: ${DEBUG_MODE:-off}
+      # on = write what people say and the replies to the log
+      LOG_SPEECH: ${LOG_SPEECH:-off}
       # Acoustic echo cancellation on the input path (off by default)
       AEC_ENABLED: ${AEC_ENABLED:-0}
       AEC_BACKEND: ${AEC_BACKEND:-aec3}
