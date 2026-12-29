@@ -59,7 +59,7 @@ def parse(path: str):
                 if m:
                     cur["ttfb_s"] = float(m.group(1))
             # First-audio marker. Streaming handlers (MiniMax) emit "first audio
-            # chunk" at the true first frame; buffering handlers (F5/ElevenLabs)
+            # chunk" at the true first frame; buffering handlers
             # have no progressive marker, so "iter_bytes loop done"/"stream done"
             # (end of the buffered clip) is the closest proxy. Whichever appears
             # first wins. Gated on t_stream_open so a prior response still draining

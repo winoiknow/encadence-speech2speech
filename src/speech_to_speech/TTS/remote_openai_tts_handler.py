@@ -10,10 +10,9 @@ from time import perf_counter
 from typing import Iterator
 
 import httpx
-from rich.console import Console
 
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.debug import DEBUG_MODE
+from speech_to_speech.debug import DEBUG_MODE, print_speech
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
@@ -21,7 +20,6 @@ from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 from speech_to_speech.utils.concurrency import TTS_LIMITER
 
 logger = logging.getLogger(__name__)
-console = Console()
 
 SAMPLE_RATE = 16000
 BYTES_PER_SAMPLE = 2  # int16
@@ -32,11 +30,10 @@ CHUNK_BYTES = CHUNK_SAMPLES * BYTES_PER_SAMPLE
 class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
     """
     Streams int16 mono PCM from a remote OpenAI-compatible TTS endpoint
-    (e.g. winoiknow/openai-f5-tts with /v1/audio/speech/stream). The endpoint's
+    (POST /v1/audio/speech/stream). The endpoint's
     output rate is taken from its ``X-Sample-Rate`` response header (falling back
     to ``source_sample_rate``) and resampled to the 16 kHz pipeline rate only if
-    they differ — the F5 /stream endpoint already emits 16 kHz, so assuming a
-    different rate would decimate the audio into noise.
+    they differ; assuming the wrong rate would turn the audio into noise.
 
     Audio is yielded as it arrives, so playback starts on the first bytes rather
     than when the whole clip has been synthesised.
@@ -89,7 +86,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         if not text:
             return
 
-        console.print(f"[green]ASSISTANT: {text}")
+        print_speech("ASSISTANT", text)
         logger.debug("RemoteOpenAITTS: synthesising %d chars", len(text))
 
         payload = {
@@ -119,10 +116,8 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
                 ) as response,
             ):
                 response.raise_for_status()
-                # Trust the endpoint's declared rate over our configured default. The
-                # winoiknow/openai-f5-tts /stream endpoint resamples to 16 kHz int16 and
-                # advertises X-Sample-Rate: 16000 — assuming 24 kHz here would decimate
-                # the audio (drop 1 of every 3 samples) and render it unintelligible.
+                # Trust the endpoint's declared rate over our configured default: with
+                # the wrong rate the audio is unintelligible.
                 hdr_rate = response.headers.get("X-Sample-Rate")
                 if hdr_rate:
                     try:

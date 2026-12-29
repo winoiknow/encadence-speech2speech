@@ -77,7 +77,7 @@ async def main_async(args) -> int:
 
     # Sanity-check the server's advertised capacity before hammering it.
     try:
-        info = http_get_json(args.host, args.port, "/v1/sessions")
+        info = http_get_json(args.host, args.port, "/v1/sessions", args.api_key)
         cap = info.get("max_sessions")
         print(f"Server reports max_sessions={cap}", file=sys.stderr)
         biggest = max(args.concurrencies)

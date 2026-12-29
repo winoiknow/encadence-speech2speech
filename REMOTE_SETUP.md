@@ -16,7 +16,7 @@ WebSocket client
        │
        ├─ STT ──► Whisper server  (POST /v1/audio/transcriptions)
        ├─ LLM ──► Hermes          (POST /v1/responses or /v1/chat/completions)
-       └─ TTS ──► F5-TTS          (POST /v1/audio/speech/stream → chunked PCM)
+       └─ TTS ──► TTS server      (POST /v1/audio/speech/stream → chunked PCM)
 ```
 
 ## Environment Variables
@@ -28,7 +28,7 @@ WebSocket client
 | `STT_OPENAI_API_KEY` | `sk-unused` | Auth key for STT endpoint |
 | `STT_OPENAI_MODEL` | `Systran/faster-whisper-large-v3` | Model name sent in transcription requests |
 | `STT_OPENAI_LANGUAGE` | `en` | Language hint (ISO-639-1) |
-| `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | F5-TTS server base URL |
+| `TTS_OPENAI_BASE_URL` | `http://localhost:8880` | TTS server base URL |
 | `TTS_OPENAI_API_KEY` | `sk-unused` | Auth key for TTS endpoint |
 | `TTS_OPENAI_VOICE` | `default` | Voice name sent to TTS |
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | Hermes base URL |
@@ -83,7 +83,7 @@ server picks it up automatically.
 
 ```bash
 # HTTP health check — should return HTTP 200
-curl http://localhost:8765/v1/usage
+curl -H "Authorization: Bearer $SERVER_API_KEY" http://localhost:8765/v1/usage
 
 # Connect with the OpenAI Realtime client (supply the server key in Authorization)
 npx -y @openai/realtime-api-beta \
@@ -95,14 +95,16 @@ If `SERVER_API_KEY` is set, clients that omit or send the wrong `Authorization: 
 
 ## What a Successful First Turn Looks Like in the Logs
 
+The `USER` and `ASSISTANT` lines appear only with `LOG_SPEECH=on`.
+
 ```
 INFO  VADHandler: Speech started (confirmed, 520ms buffered)
 INFO  VADHandler: Speech ended (840ms), stop listening
 DEBUG RemoteOpenAISTTHandler: posting 26880 bytes to http://localhost:8000/v1/audio/transcriptions
-INFO  USER: hello there
+USER: hello there
 DEBUG RemoteOpenAISTTHandler: finished in 0.18s
 INFO  ResponsesApiModelHandler: generating response
-INFO  ASSISTANT: Hi! How can I help you today?
+ASSISTANT: Hi! How can I help you today?
 DEBUG RemoteOpenAITTSHandler: time-to-first-byte 0.72s
 ... (PCM chunks streaming) ...
 INFO  response done
@@ -123,6 +125,6 @@ When the user speaks while the assistant is replying:
 2. The realtime server calls `cancel_scope.cancel()`, incrementing the generation counter.
 3. The TTS handler detects `cancel_scope.is_stale(gen)` on its next byte read.
 4. It returns from the generator immediately — the `httpx` streaming context manager
-   exits and sends TCP FIN to the F5-TTS server, stopping generation there too.
+   exits and sends TCP FIN to the TTS server, stopping generation there too.
 
 No audio from the cancelled response is sent to the client after this point.

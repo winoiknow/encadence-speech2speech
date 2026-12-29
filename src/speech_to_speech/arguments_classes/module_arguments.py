@@ -35,7 +35,9 @@ class ModuleArguments:
     )
     tts: Optional[Literal["openai-remote", "elevenlabs", "minimax"]] = field(
         default="openai-remote",
-        metadata={"help": "TTS backend. Either 'openai-remote' (F5-TTS), 'elevenlabs', or 'minimax'."},
+        metadata={
+            "help": "TTS backend. Either 'openai-remote' (any OpenAI-compatible server), 'elevenlabs', or 'minimax'."
+        },
     )
     log_level: str = field(
         default="info",

@@ -270,9 +270,10 @@ def summarize(results: list[TurnResult]) -> LatencySummary:
 # ── Server-side resource sampling (Linux /proc) ──────────────────────────────
 
 
-def http_get_json(host: str, port: int, path: str, timeout: float = 5.0) -> Any:
-    url = f"http://{host}:{port}{path}"
-    with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 (trusted local URL)
+def http_get_json(host: str, port: int, path: str, api_key: Optional[str] = None, timeout: float = 5.0) -> Any:
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    req = urllib.request.Request(f"http://{host}:{port}{path}", headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (trusted local URL)
         return json.loads(resp.read().decode("utf-8"))
 
 

@@ -11,17 +11,15 @@ from typing import Iterator
 
 import httpx
 import numpy as np
-from rich.console import Console
 
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.debug import DEBUG_MODE
+from speech_to_speech.debug import DEBUG_MODE, print_speech
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 
 logger = logging.getLogger(__name__)
-console = Console()
 
 SAMPLE_RATE = 16000  # pipeline rate
 CHUNK_SAMPLES = 320  # 20 ms @ 16 kHz — small chunks keep outbound pacing smooth
@@ -126,7 +124,7 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         if not text:
             return
 
-        console.print(f"[green]ASSISTANT: {text}")
+        print_speech("ASSISTANT", text)
         logger.debug("ElevenLabsTTS: synthesising %d chars", len(text))
 
         payload = {

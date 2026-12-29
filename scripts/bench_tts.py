@@ -2,7 +2,7 @@
 # Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# Benchmark TTS latency for the openai-remote (F5) and ElevenLabs endpoints the
+# Benchmark TTS latency for the openai-remote and ElevenLabs endpoints the
 # s2s pipeline uses. The metric that matters for perceived latency is
 # time-to-first-audio-byte (TTFB); total time and real-time-factor (RTF) are
 # reported too. Run this ON THE SERVER that can reach both endpoints.
@@ -10,7 +10,7 @@
 # Standard library only (urllib) — no pip install needed; runs with any python3.
 #
 # Reads the same env vars as the handlers:
-#   F5:         TTS_OPENAI_BASE_URL, TTS_OPENAI_API_KEY, TTS_OPENAI_VOICE, TTS_OPENAI_MODEL, TTS_OPENAI_SPEED
+#   openai-remote: TTS_OPENAI_BASE_URL, TTS_OPENAI_API_KEY, TTS_OPENAI_VOICE, TTS_OPENAI_MODEL, TTS_OPENAI_SPEED
 #   ElevenLabs: ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID, ELEVENLABS_MODEL_ID,
 #               ELEVENLABS_OUTPUT_FORMAT, ELEVENLABS_BASE_URL
 #
@@ -101,7 +101,7 @@ def _bench_stream(url: str, *, headers: dict, json_body: dict,
     return Result(ttfb=ttfb or total, total=total, audio_s=audio_s, n_bytes=n)
 
 
-def bench_f5(text: str) -> Result:
+def bench_openai_remote(text: str) -> Result:
     base = os.environ.get("TTS_OPENAI_BASE_URL", "http://localhost:8880").rstrip("/")
     return _bench_stream(
         base + "/v1/audio/speech/stream",
@@ -158,14 +158,14 @@ def run(engine_name: str, fn, iters: int) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Benchmark s2s TTS endpoints (TTFB-focused).")
-    ap.add_argument("--engine", choices=["f5", "elevenlabs", "both"], default="both")
+    ap.add_argument("--engine", choices=["openai-remote", "elevenlabs", "both"], default="both")
     ap.add_argument("--iters", type=int, default=3, help="iterations per text (median reported)")
     args = ap.parse_args()
 
     print("TTFB = time to first audio byte (the number that drives perceived latency).")
     print(f"iters={args.iters} (median shown)")
-    if args.engine in ("f5", "both"):
-        run("openai-remote / F5", bench_f5, args.iters)
+    if args.engine in ("openai-remote", "both"):
+        run("openai-remote", bench_openai_remote, args.iters)
     if args.engine in ("elevenlabs", "both"):
         if not os.environ.get("ELEVENLABS_API_KEY") or not os.environ.get("ELEVENLABS_VOICE_ID"):
             print("\n=== ElevenLabs === skipped (set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID)")

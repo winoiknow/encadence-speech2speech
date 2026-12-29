@@ -41,7 +41,6 @@ class RemoteOpenAITTSHandlerArguments:
         default_factory=lambda: int(os.environ.get("TTS_OPENAI_SOURCE_SAMPLE_RATE", "16000")),
         metadata={
             "help": "Fallback sample rate (Hz) for the TTS endpoint's output when it doesn't send an "
-            "X-Sample-Rate header. The winoiknow/openai-f5-tts /stream endpoint outputs 16000 and "
-            "advertises it via the header. Env: TTS_OPENAI_SOURCE_SAMPLE_RATE."
+            "X-Sample-Rate header. Env: TTS_OPENAI_SOURCE_SAMPLE_RATE."
         },
     )

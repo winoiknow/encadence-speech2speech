@@ -38,7 +38,7 @@ async def _sampler(args, stop: asyncio.Event, samples: list[ResourceSample]) -> 
     while not stop.is_set():
         sessions = -1
         try:
-            sessions = http_get_json(args.host, args.port, "/v1/sessions").get("count", -1)
+            sessions = http_get_json(args.host, args.port, "/v1/sessions", args.api_key).get("count", -1)
         except Exception:
             pass
         rss = threads = fds = None
