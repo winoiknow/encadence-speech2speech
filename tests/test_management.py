@@ -498,3 +498,19 @@ def test_callers_never_mix_while_an_admin_keeps_changing_things(rig):  # noqa: F
         thread.join()
     assert out.problems + r.fakes.problems == []
     assert out.answered >= 6 and len(changes) > 10 and set(changes) == {(201, 200)}
+
+
+def test_mistakes_are_put_in_plain_words(store):
+    """The console shows them to people as they are."""
+    from speech_to_speech.management.store import CONNECTION
+    from speech_to_speech.model_catalog import Problem
+
+    good = {"type": "openai-stt", "url": "http://x"}
+    for fields, field, message in (
+        ({**good, "colour": "red"}, "colour", "There's no such setting, or it can't be changed."),
+        ({"type": "openai-stt"}, "url", "This is needed."),
+        ({**good, "url": 5}, "url", "Input should be a valid string"),
+    ):
+        with pytest.raises(Problem) as wrong:
+            store._checked(CONNECTION, fields)
+        assert (wrong.value.field, wrong.value.message) == (field, message)
