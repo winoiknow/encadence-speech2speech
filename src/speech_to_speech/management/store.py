@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -26,6 +27,7 @@ from typing import Any
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import TypeAdapter, ValidationError
 
+from speech_to_speech.certificates import Certificates, Refused, Shown
 from speech_to_speech.model_catalog import (
     Connection,
     DeviceKey,
@@ -39,7 +41,9 @@ from speech_to_speech.model_catalog import (
 )
 from speech_to_speech.utils.concurrency import ConcurrencyLimiter
 
-VERSION = 1
+logger = logging.getLogger(__name__)
+
+VERSION = 2
 MIN_SECRET = 32
 
 SCHEMA = """
@@ -48,10 +52,23 @@ CREATE TABLE items (
   data TEXT NOT NULL,  -- the other settings, as JSON
   secret BLOB,         -- connection: its API key, encrypted. key: its hash
   last_used TEXT,
+  cert_name TEXT, cert_serial TEXT, cert_since TEXT,  -- key: the certificate it's tied to
   UNIQUE (kind, name)
 );
 CREATE TABLE blocked (person TEXT PRIMARY KEY);
+CREATE TABLE revoked (serial TEXT PRIMARY KEY);
 """
+
+# From the version before
+UPGRADES = {
+    2: """
+ALTER TABLE items ADD COLUMN cert_name TEXT;
+ALTER TABLE items ADD COLUMN cert_serial TEXT;
+ALTER TABLE items ADD COLUMN cert_since TEXT;
+CREATE TABLE revoked (serial TEXT PRIMARY KEY);
+UPDATE items SET data = json_set(data, '$.certificates', 'off') WHERE kind = 'model';
+"""
+}
 
 CONNECTION, MODEL, KEY = "connection", "model", "key"
 ROLES = ("llm", "stt", "tts")
@@ -117,7 +134,8 @@ def _problem(exc: ValidationError) -> Problem:
 class Store:
     live = True
 
-    def __init__(self, path: str, secrets_key: str) -> None:
+    def __init__(self, path: str, secrets_key: str, certificates: Certificates | None = None) -> None:
+        self.certificates = certificates
         self._cipher = self._cipher_for(secrets_key)
         self._lock = threading.RLock()
         os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
@@ -127,6 +145,8 @@ class Store:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version > VERSION:
             raise StoreError(f"{path} was made by a newer version of s2s")
+        if version:
+            self._upgrade(version)
         self._current = ModelCatalog({}, {}, [])
         self._limiters: dict[str, ConcurrencyLimiter] = {}
         self._seen = self._data_version()
@@ -134,10 +154,26 @@ class Store:
             with self._lock:
                 self._current = self._build()
 
+    def _upgrade(self, version: int) -> None:
+        for number in range(version + 1, VERSION + 1):
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                # Another process, such as a command, may have done it in the meantime.
+                if self._db.execute("PRAGMA user_version").fetchone()[0] < number:
+                    for statement in UPGRADES[number].split(";"):
+                        self._db.execute(statement)
+                    self._db.execute(f"PRAGMA user_version={number}")
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
     @classmethod
-    def create(cls, path: str, secrets_key: str, spec: ModelsFile | None) -> Store:
+    def create(
+        cls, path: str, secrets_key: str, spec: ModelsFile | None, certificates: Certificates | None = None
+    ) -> Store:
         """A new database with the content of the models file, if there is one."""
-        store = cls(path, secrets_key)
+        store = cls(path, secrets_key, certificates)
         with store._change():
             for statement in SCHEMA.split(";"):
                 store._db.execute(statement)
@@ -203,12 +239,19 @@ class Store:
             check_model(model, connections)
             models[r["name"]], ids[r["name"]] = model, r["id"]
         keys = [
-            DeviceKey(r["name"], tuple(names[m] for m in json.loads(r["data"])["models"]), r["secret"], r["id"])
+            DeviceKey(
+                r["name"],
+                tuple(names[m] for m in json.loads(r["data"])["models"]),
+                r["secret"],
+                r["id"],
+                r["cert_name"],
+            )
             for r in rows
             if r["kind"] == KEY and r["owner"] not in blocked
         ]
         by_name = {names[i]: limiter for i, limiter in limiters.items()}
-        catalog = ModelCatalog(connections, models, keys, ids=ids, limiters=by_name)
+        revoked = frozenset(r[0] for r in self._db.execute("SELECT serial FROM revoked"))
+        catalog = ModelCatalog(connections, models, keys, ids=ids, limiters=by_name, revoked=revoked)
         self._limiters = limiters
         return catalog
 
@@ -277,6 +320,11 @@ class Store:
             item["has_api_key"] = r["secret"] is not None
         if r["kind"] == KEY:
             item["last_used"] = r["last_used"]
+            item["certificate"] = (
+                {"name": r["cert_name"], "serial": r["cert_serial"], "since": r["cert_since"]}
+                if r["cert_name"]
+                else None
+            )
         return item
 
     def _rows(self, kind: str) -> list[sqlite3.Row]:
@@ -362,6 +410,10 @@ class Store:
         if taken:
             raise Conflict("name_taken", f"There already is one named {name}.", [taken[0]])
 
+    def _certificates_are_set_up(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == MODEL and data["certificates"] != "off" and self.certificates is None:
+            raise Problem("certificates", "Certificates aren't set up on s2s yet. See docs/CERTIFICATES.md.")
+
     def add(self, kind: str, fields: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         """Returns the new item, and for a device key the key itself, which can't be read again."""
         fields = dict(fields)
@@ -370,6 +422,7 @@ class Store:
         with self._change():
             self._name_is_free(kind, name)
             data, secret = self._checked(kind, fields)
+            self._certificates_are_set_up(kind, data)
             item_id = self._insert(kind, name, owner, data, hash_key(token) if token else secret)
         return self.get(kind, item_id), token
 
@@ -394,6 +447,8 @@ class Store:
                     raise Problem("api_key", "Enter the API key again, because the address changed.")
                 fields.setdefault("api_key", self._decrypt(row))
             data, secret = self._checked(kind, {**before, **fields})
+            if data.get("certificates") != before.get("certificates"):
+                self._certificates_are_set_up(kind, data)
             self._db.execute(
                 "UPDATE items SET name=?, owner=?, data=?, secret=?, revision=revision+1 WHERE id=?",
                 (name, owner, json.dumps(data), row["secret"] if kind == KEY else secret, item_id),
@@ -427,6 +482,71 @@ class Store:
     def key_used(self, key_id: str) -> None:
         with self._lock:
             self._db.execute("UPDATE items SET last_used=? WHERE id=?", (now(), key_id))
+
+    # ── Certificates ─────────────────────────────────────────────────
+
+    def _may_use(self, row: sqlite3.Row, shown: Shown | None) -> None:
+        if shown and self._db.execute("SELECT 1 FROM revoked WHERE serial=?", (shown.serial,)).fetchone():
+            raise Refused("certificate_revoked")
+        if row["cert_name"] and shown is None:
+            raise Refused("certificate_required")
+        if row["cert_name"] and shown and shown.name != row["cert_name"]:
+            raise Refused("certificate_mismatch")
+
+    def use_certificate(self, key_id: str, shown: Shown | None, required: bool) -> bool:
+        """Whether a device with this key proved itself with its certificate, too.
+
+        The first certificate ties the key to its name. From then on the key alone isn't enough, or a
+        stolen key would do. Raises Refused if the device may not go on."""
+        with self._lock:
+            row = self._row(KEY, key_id)
+            self._may_use(row, shown)
+            if shown is None:
+                if required:
+                    raise Refused("certificate_required")
+                return False
+            if row["cert_name"]:
+                self._db.execute("UPDATE items SET cert_serial=? WHERE id=?", (shown.serial, key_id))
+                return True
+            with self._change():
+                self._db.execute(
+                    "UPDATE items SET cert_name=?, cert_serial=?, cert_since=? WHERE id=?",
+                    (shown.name, shown.serial, now(), key_id),
+                )
+            logger.info("%s is now tied to the certificate %s", row["name"], shown.name)
+            return True
+
+    def certificate_name(self, key_id: str, shown: Shown | None) -> str:
+        """The name for a new certificate for this key's device. Raises Refused if it can't have one."""
+        with self._lock:
+            row = self._row(KEY, key_id)
+            self._may_use(row, shown)
+            wanted = any(
+                json.loads(self._row(MODEL, m)["data"])["certificates"] != "off"
+                for m in json.loads(row["data"])["models"]
+            )
+            if not wanted or (row["cert_name"] and row["cert_name"] != key_id):
+                raise Refused("certificate_not_needed")  # it doesn't use one, or uses another CA client's
+            return key_id
+
+    def reset_certificate(self, key_id: str) -> str:
+        """Lets the device in with its key once more. Returns the key's name."""
+        with self._change():
+            row = self._row(KEY, key_id)
+            self._db.execute("UPDATE items SET cert_name=NULL, cert_serial=NULL, cert_since=NULL WHERE id=?", (key_id,))
+        return str(row["name"])
+
+    def revoke_certificates(self, serials: set[str]) -> None:
+        """The CA revoked these. They stay refused, also while the CA can't be reached."""
+        with self._lock:
+            new = serials - {r[0] for r in self._db.execute("SELECT serial FROM revoked")}
+            if not new:
+                return
+            with self._change():
+                self._db.executemany("INSERT INTO revoked VALUES (?)", [(s,) for s in new])
+            for row in self._rows(KEY):
+                if row["cert_serial"] in new:
+                    logger.warning("The CA revoked the certificate of %s (%s)", row["name"], row["id"])
 
     # ── People ───────────────────────────────────────────────────────
 

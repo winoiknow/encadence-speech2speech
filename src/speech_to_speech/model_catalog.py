@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, Protocol, U
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError
 
+from speech_to_speech.certificates import Certificates, Shown
 from speech_to_speech.speaker_id.allowed_speakers import AllowedSpeakers
 from speech_to_speech.utils.concurrency import DEFAULT_WAIT_S, ConcurrencyLimiter
 
@@ -122,6 +123,8 @@ class Model(_Strict):
     # Whose names the LLM may be told: "all", or a list of names. Default: nobody's.
     speakers: Union[Literal["all"], list[Text]] = Field(default_factory=list)
     stream_batch_sentences: Optional[int] = Field(default=None, ge=1)
+    # Whether devices must prove themselves with a certificate too. Needs the database.
+    certificates: Literal["off", "optional", "required"] = "off"
 
 
 class Key(_Strict):
@@ -144,7 +147,9 @@ class DeviceKey:
     name: str
     models: tuple[str, ...]
     key_hash: bytes
-    id: str = ""  # only from the database
+    # Only from the database:
+    id: str = ""
+    certificate: str | None = None  # the name of the certificate it's tied to
 
     def choose(self, requested: str | None) -> str | None:
         """The model to use: the requested one if allowed, the first if none was named."""
@@ -161,16 +166,24 @@ class Uses:
     key_hash: bytes
     model_id: str
     settings: str
+    certificate: Shown | None = None
 
 
 class CatalogSource(Protocol):
     """Where the models come from: the file, or the database, where they can change."""
 
     live: bool
+    certificates: Certificates | None
 
     def snapshot(self) -> ModelCatalog: ...
 
     def key_used(self, key_id: str) -> None: ...
+
+    def use_certificate(self, key_id: str, shown: Shown | None, required: bool) -> bool: ...
+
+    def certificate_name(self, key_id: str, shown: Shown | None) -> str: ...
+
+    def revoke_certificates(self, serials: set[str]) -> None: ...
 
 
 def hash_key(token: str) -> bytes:
@@ -182,6 +195,7 @@ class ModelCatalog:
     session. The database makes a new one after each change (management/store.py)."""
 
     live = False
+    certificates: Certificates | None = None
 
     def __init__(
         self,
@@ -191,12 +205,14 @@ class ModelCatalog:
         *,
         ids: Mapping[str, str] | None = None,
         limiters: Mapping[str, ConcurrencyLimiter] | None = None,
+        revoked: frozenset[str] = frozenset(),
     ) -> None:
         """``ids`` has the lasting ID of each model name. ``limiters`` are ones to keep using."""
         self._connections = connections
         self._models = models
         self._keys = list(keys)
         self._ids = ids or {}
+        self._revoked = revoked
         # One limiter per connection, shared by every model and session that uses it.
         self._limiters = {
             name: (limiters or {}).get(name) or ConcurrencyLimiter(name, c.max_concurrent, c.max_wait_s)
@@ -214,6 +230,18 @@ class ModelCatalog:
     def key_used(self, key_id: str) -> None:
         """Only the database keeps track of that."""
 
+    def use_certificate(self, key_id: str, shown: Shown | None, required: bool) -> bool:
+        raise NotImplementedError  # needs the database, so the models file can't turn certificates on
+
+    def certificate_name(self, key_id: str, shown: Shown | None) -> str:
+        raise NotImplementedError
+
+    def revoke_certificates(self, serials: set[str]) -> None:
+        raise NotImplementedError
+
+    def certificate_rule(self, model_name: str) -> Literal["off", "optional", "required"]:
+        return self._models[model_name].certificates
+
     def _settings(self, model_name: str) -> str:
         """A fingerprint of everything a session on this model depends on. Names don't count."""
         model = self._models[model_name]
@@ -223,17 +251,25 @@ class ModelCatalog:
             parts.append({**connection.model_dump(), "api_key": connection.api_key.get_secret_value()})
         return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
-    def uses(self, device: DeviceKey, model_name: str) -> Uses | None:
+    def uses(self, device: DeviceKey, model_name: str, certificate: Shown | None = None) -> Uses | None:
         if model_name not in self._ids:
             return None  # from the file, which doesn't change
-        return Uses(device.id, device.key_hash, self._ids[model_name], self._settings(model_name))
+        return Uses(device.id, device.key_hash, self._ids[model_name], self._settings(model_name), certificate)
 
-    def standing(self, uses: Uses) -> Literal["current", "changed", "revoked"]:
-        """Whether a connection may go on: "changed" means it has old settings."""
+    def standing(self, uses: Uses) -> Literal["current", "changed", "revoked", "certificate"]:
+        """Whether a connection may go on. "changed" means it has old settings, and "certificate"
+        that the one it came with isn't good enough any more."""
         key = next((k for k in self._keys if k.id == uses.key_id and k.key_hash == uses.key_hash), None)
         name = next((n for n, model_id in self._ids.items() if model_id == uses.model_id), None)
         if key is None or name not in key.models:
             return "revoked"
+        if self._models[name].certificates != "off":
+            shown = uses.certificate
+            if shown and shown.serial in self._revoked:
+                return "certificate"
+            # Tied to a certificate since: whoever connected with the key alone has to go.
+            if key.certificate and (shown is None or shown.name != key.certificate):
+                return "certificate"
         return "current" if self._settings(name) == uses.settings else "changed"
 
     @property
@@ -462,4 +498,10 @@ def read_models_file(path: str, server_api_key: str | None = None) -> ModelsFile
 
 def load_catalog(path: str | None, server_api_key: str | None = None) -> ModelCatalog | None:
     """The models of the file, or None if no file is configured."""
-    return ModelCatalog.from_file(read_models_file(path, server_api_key)) if path else None
+    if not path:
+        return None
+    spec = read_models_file(path, server_api_key)
+    for name, model in spec.models.items():
+        if model.certificates != "off":
+            raise ModelsFileError(f"models.{name}.certificates: needs the database, see docs/CERTIFICATES.md")
+    return ModelCatalog.from_file(spec)

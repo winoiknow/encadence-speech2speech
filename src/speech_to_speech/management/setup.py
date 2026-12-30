@@ -10,6 +10,7 @@ import logging
 from collections.abc import Mapping
 from pathlib import Path
 
+from speech_to_speech.certificates import Certificates, SetupError
 from speech_to_speech.management.api import Management
 from speech_to_speech.management.store import MIN_SECRET, Store, StoreError, is_set_up
 from speech_to_speech.model_catalog import CatalogSource, Problem, load_catalog, read_models_file
@@ -35,7 +36,13 @@ def prepare(env: Mapping[str, str], server_api_key: str | None) -> tuple[Catalog
     database is used even with the switch off: the file could bring revoked keys back."""
     on, path, file = _switch(env), database_path(env), env.get("S2S_MODELS_FILE") or None
     exists = is_set_up(path)
+    try:
+        certificates = Certificates.from_env(env)
+    except SetupError as exc:
+        raise StoreError(str(exc)) from None
     if not on and not exists:
+        if certificates:
+            logger.warning("MTLS_PROXY_SECRET does nothing without the database. See docs/CERTIFICATES.md")
         return load_catalog(file, server_api_key), None
 
     management_key = env.get("MANAGEMENT_API_KEY", "").strip()
@@ -44,13 +51,13 @@ def prepare(env: Mapping[str, str], server_api_key: str | None) -> tuple[Catalog
     secrets_key = env.get("S2S_SECRETS_KEY", "").strip()
     try:
         if exists:
-            store = Store(path, secrets_key)
+            store = Store(path, secrets_key, certificates)
             if file:
                 logger.info("The models come from the database %s; %s isn't used any more", path, file)
         else:
             spec = read_models_file(file, server_api_key) if file else None
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-            store = Store.create(path, secrets_key, spec)
+            store = Store.create(path, secrets_key, spec, certificates)
             logger.info("Made the database %s%s", path, f" from {file}" if file else ", without any models yet")
     except Problem as exc:
         raise StoreError(f"{path}: {exc.message}") from None

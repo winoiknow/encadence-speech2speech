@@ -36,7 +36,7 @@ class LoudnessVAD:
 
 
 class Rig:
-    def __init__(self, tmp_path, monkeypatch, timing, limits=None, env_model=None, managed=None):
+    def __init__(self, tmp_path, monkeypatch, timing, limits=None, env_model=None, managed=None, more_env=None):
         self.fakes = stress.StandIns(timing)
         threading.Thread(target=self.fakes.serve_forever, daemon=True).start()
         path = tmp_path / "models.yaml"
@@ -64,6 +64,7 @@ class Rig:
                 "S2S_SECRETS_KEY": "s" * 32,
                 "S2S_DATA_DIR": str(tmp_path / "data"),
                 "S2S_MODELS_FILE": str(path),
+                **(more_env or {}),
             }
             self.factory = HandlerFactory(args, *prepare(env, None))
         monkeypatch.setattr(self.factory, "_new_vad_model", LoudnessVAD)
