@@ -93,7 +93,12 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
 
         assert isinstance(tts_input, TTSInput)
 
-        gen = self.cancel_scope.generation if self.cancel_scope else None
+        gen = tts_input.gen
+        if self.cancel_scope is not None:
+            if gen is None:
+                gen = self.cancel_scope.generation
+            elif self.cancel_scope.is_stale(gen):
+                return  # left over from a reply that was interrupted
         text = tts_input.text.strip()
         if not text:
             return

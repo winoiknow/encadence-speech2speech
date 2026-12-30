@@ -121,7 +121,9 @@ async def _turns(r, *turns):
                 caller.turn += 1
                 caller.mic = caller._frames()
                 events = []
-                while not events or not events[-1]["type"].endswith(ends_with):
+                while not events or not (
+                    ends_with(events) if callable(ends_with) else events[-1]["type"].endswith(ends_with)
+                ):
                     events.append(json.loads(await asyncio.wait_for(ws.recv(), 8)))
             return events
         finally:
@@ -146,6 +148,19 @@ def test_still_listening_after_speech_to_text_gave_nothing(rig, fault):
     events = asyncio.run(scenario())
     done = [e for e in events if e["type"].endswith("transcription.completed")]
     assert [e["transcript"] for e in done] == ["caller 0 turn 2"]
+
+
+def test_an_interrupted_long_reply_does_not_hold_up_the_next(rig):
+    r = rig(stress.Timing(stt=0.02, llm=0.02, tts=0.3, sentences=30))
+
+    def next_reply_starts(events):
+        kinds = [e["type"] for e in events]
+        understood = next((i for i, k in enumerate(kinds) if k.endswith("transcription.completed")), None)
+        return understood is not None and "response.output_audio.delta" in kinds[understood:]
+
+    start = time.monotonic()
+    asyncio.run(_turns(r, "output_audio.delta", next_reply_starts))
+    assert time.monotonic() - start < 6  # speaking all 30 old sentences first would take 9 s
 
 
 def test_a_full_service_answers_instead_of_hanging(rig):

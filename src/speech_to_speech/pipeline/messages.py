@@ -138,6 +138,7 @@ class LLMResponseChunk(PipelineMessage):
     tools: list[ResponseFunctionToolCall] = Field(default_factory=list)
     runtime_config: RuntimeConfig | None = None
     response: RealtimeResponseCreateParams | None = None
+    gen: Optional[int] = None  # CancelScope generation of the reply it belongs to
 
 
 class TokenUsage(PipelineMessage):
@@ -165,6 +166,7 @@ class TTSInput(PipelineMessage):
     language_code: Optional[str] = None
     runtime_config: RuntimeConfig | None = None
     response: RealtimeResponseCreateParams | None = None
+    gen: Optional[int] = None  # as in LLMResponseChunk; None = the current one
 
 
 # ── Realtime service → LLM ────────────────────────────────────────────

@@ -82,4 +82,5 @@ class LMOutputProcessor(BaseHandler[LLMOut, TTSIn]):
                 language_code=lm_output.language_code,
                 runtime_config=lm_output.runtime_config,
                 response=lm_output.response,
+                gen=lm_output.gen,
             )
