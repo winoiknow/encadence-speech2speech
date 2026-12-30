@@ -17,6 +17,8 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 - **Device certificates (mTLS).** Each model can ask devices for a certificate as well as their key: `off` (the default),
   `optional` or `required`. The first certificate ties the key to it, so a stolen key alone is useless. s2s follows the
   revocation list of a step-ca server, and can hand out certificates to devices. See `docs/CERTIFICATES.md`.
+- `public_only` for a service: s2s then reaches it only over an encrypted connection to an address on the internet, never in
+  the local network, and checks that each time it connects. For services that someone other than an admin entered.
 - **speaker-id 0.7.0** has a management API too (`SPEAKER_ID_UNIFIED_ACCESS=True`, port 9101): voices can have an
   owner, be renamed, and be blocked, which makes them come out as "unknown". See `docs/SPEAKER_ID.md`.
 

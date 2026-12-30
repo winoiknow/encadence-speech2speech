@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 BASE = "/manage/v1"
-SUPPORTS = ["connections", "models", "keys", "certificates", "sessions", "usage", "tests", "people"]
+SUPPORTS = ["connections", "models", "keys", "certificates", "sessions", "usage", "tests", "people", "public_only"]
 Fields = dict[str, Any]
 
 

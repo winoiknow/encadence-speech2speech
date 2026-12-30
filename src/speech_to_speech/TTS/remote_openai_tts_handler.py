@@ -18,6 +18,7 @@ from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 from speech_to_speech.utils.concurrency import TTS_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
+from speech_to_speech.utils.public_only import http_client
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         cancel_scope: CancelScope | None = None,
         path: str = STREAM_PATH,
         limiter: ConcurrencyLimiter | None = None,
+        public_only: bool = False,
     ) -> None:
         self.limiter = limiter or TTS_LIMITER
         self.standard = path.rstrip("/").endswith("/speech")
@@ -71,7 +73,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         self.stream_endpoint = base_url.rstrip("/") + "/" + path.strip("/")
         self.headers = {"Authorization": f"Bearer {api_key}"}
         self.timeout = timeout
-        self._client = httpx.Client(timeout=self.timeout)
+        self._client = http_client(public_only, timeout=self.timeout)
         logger.info(
             "RemoteOpenAITTSHandler ready → %s (voice=%s, model=%s, source_rate=%d→%d Hz)",
             self.stream_endpoint,

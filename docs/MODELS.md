@@ -42,6 +42,8 @@ All of them also take:
 - `max_wait_s`: how long a turn waits for its turn, 10 by default. After that the LLM and
   speech-to-text answer with a short apology; a sentence the voice server has no room for stays silent.
 - `timeout_s`: how long to wait for an answer.
+- `public_only`: `true` refuses addresses in the local network and anything without encryption. It's for services
+  whose address was entered by someone who isn't an admin. s2s checks it each time it connects. Default: `false`.
 
 `openai-tts` calls `/v1/audio/speech` and expects raw 24 kHz audio, like OpenAI. If your server
 streams from another address, set `path: /v1/audio/speech/stream`; there the default is 16 kHz.

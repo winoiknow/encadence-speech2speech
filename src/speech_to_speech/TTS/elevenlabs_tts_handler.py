@@ -19,6 +19,7 @@ from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
 from speech_to_speech.utils.concurrency import TTS_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
+from speech_to_speech.utils.public_only import http_client
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         cancel_scope: CancelScope | None = None,
         limiter: ConcurrencyLimiter | None = None,
+        public_only: bool = False,
     ) -> None:
         self.limiter = limiter or TTS_LIMITER
         self.should_listen = should_listen
@@ -100,7 +102,7 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         )
         self.headers = {"xi-api-key": api_key, "Content-Type": "application/json"}
         self.timeout = timeout
-        self._client = httpx.Client(timeout=self.timeout)
+        self._client = http_client(public_only, timeout=self.timeout)
         if not api_key or not voice_id:
             logger.warning(
                 "ElevenLabsTTSHandler: ELEVENLABS_API_KEY and/or ELEVENLABS_VOICE_ID is unset — requests will fail"
