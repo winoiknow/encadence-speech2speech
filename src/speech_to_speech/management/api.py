@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 BASE = "/manage/v1"
-SUPPORTS = ["connections", "models", "keys", "sessions", "usage", "tests", "people"]
+SUPPORTS = ["connections", "models", "keys", "certificates", "sessions", "usage", "tests", "people"]
 Fields = dict[str, Any]
 
 
@@ -131,6 +131,14 @@ def create_management_app(
             except httpx.HTTPError:
                 ok, detail = False, "It can't be reached"
             checks.append({"name": "speaker-id", "ok": ok, "detail": detail})
+        if (certificates := store.certificates) is not None:
+            problem = certificates.list_problem
+            checks.append(
+                {"name": "Certificate authority", "ok": not problem, "detail": problem or "Revocations are followed"}
+            )
+            seen = certificates.through_proxy
+            detail = "It passes certificates on" if seen else "No connection with the proxy's secret has arrived yet"
+            checks.append({"name": "Reverse proxy", "ok": seen, "detail": detail})
         return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
     # ── Connections, models and keys ─────────────────────────────────
@@ -180,6 +188,11 @@ def create_management_app(
         item, token = store.replace_key(item_id)
         log(request, "made a new key for %s (%s)", item["name"], item_id)
         return {**item, "key": token}
+
+    @app.delete(BASE + "/keys/{item_id}/certificate")
+    def reset_certificate(request: Request, item_id: str) -> Fields:
+        log(request, "reset the certificate of %s (%s)", store.reset_certificate(item_id), item_id)
+        return {"ok": True}
 
     # ── Tests. One at a time, as they use the real services ──────────
 

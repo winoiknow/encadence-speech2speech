@@ -13,7 +13,7 @@ from threading import Event as ThreadingEvent
 from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar
 
 import numpy as np
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from openai.types.realtime import (
     ConversationItemCreateEvent,
     InputAudioBufferAppendEvent,
@@ -24,7 +24,9 @@ from openai.types.realtime import (
 )
 
 from speech_to_speech.api.openai_realtime.service import RealtimeService, ServerEvent
+from speech_to_speech.certificates import BadRequest, CaProblem, Refused, read_request
 from speech_to_speech.debug import DEBUG_MODE
+from speech_to_speech.management.store import NotFound
 from speech_to_speech.pipeline.control import SESSION_END, PipelineControlMessage, is_control_message
 from speech_to_speech.pipeline.events import (
     AssistantTextEvent,
@@ -79,6 +81,9 @@ S2S_IDLE_TIMEOUT_S = float(os.getenv("S2S_IDLE_TIMEOUT_S", "0"))
 # nobody must have spoken before one with old settings is ended.
 CATALOG_CHECK_S = 0.5
 QUIET_BEFORE_CHANGE_S = 30.0
+# How often the CA's revocation list is read, and how many certificates a device may ask for per hour.
+REVOCATIONS_CHECK_S = 30.0
+CERTIFICATES_PER_HOUR = 5
 # How often the send loop checks that this session's handler threads are still
 # alive (dead-thread supervisor). A crashed handler fails the session fast with a
 # server_error rather than serving a live socket from a half-dead pipeline. 0
@@ -234,6 +239,11 @@ def create_app(
                         code, reason = 1000, "Ended by an admin"
                     elif standing == "revoked":
                         code, reason = 4001, "Unauthorized"
+                    elif standing == "certificate":
+                        code, reason = (
+                            4003,
+                            "certificate_revoked" if uses and uses.certificate else "certificate_required",
+                        )
                     elif standing == "changed" and service.quiet_for(sid) >= QUIET_BEFORE_CHANGE_S:
                         code, reason = 1012, "Settings changed"
                     else:
@@ -246,6 +256,17 @@ def create_app(
             except Exception:
                 logger.exception("Checking for changed models failed; will retry")
 
+    async def _follow_revocations() -> None:
+        assert catalog is not None and catalog.certificates is not None
+        while not stop_event.is_set():
+            try:
+                serials = await asyncio.to_thread(catalog.certificates.revoked)
+                if serials:
+                    await asyncio.to_thread(catalog.revoke_certificates, serials)
+            except Exception:
+                logger.exception("Reading the CA's revocations failed; will retry")
+            await asyncio.sleep(REVOCATIONS_CHECK_S)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # session_id → SessionPipeline / WebSocket. Each session is independent;
@@ -255,9 +276,12 @@ def create_app(
         app.state.websockets = {}
         reaper_task = asyncio.create_task(_idle_reaper()) if S2S_IDLE_TIMEOUT_S > 0 else None
         watch_task = asyncio.create_task(_end_outdated_sessions()) if catalog is not None and catalog.live else None
+        checks_certificates = catalog is not None and catalog.certificates is not None
+        revocations_task = asyncio.create_task(_follow_revocations()) if checks_certificates else None
         yield
-        if watch_task is not None:
-            watch_task.cancel()
+        for task in (watch_task, revocations_task):
+            if task is not None:
+                task.cancel()
         # Server shutdown: stop the reaper, then stop each session's send task,
         # close its socket, and tear down its pipeline threads. Shutdowns run in
         # parallel daemon workers (joined with a bound) so one slow teardown can't
@@ -313,6 +337,37 @@ def create_app(
         if not _authorized(request.headers.get("authorization", "")):
             raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Bearer"})
 
+    asked: dict[str, list[float]] = {}
+
+    @app.post("/v1/certificate")
+    def get_certificate(request: Request, body: dict[str, Any] = Body()) -> dict[str, str]:
+        """A device's first certificate, or its next one while the current one still works."""
+        device = catalog.snapshot().authenticate(_bearer(request.headers.get("authorization", ""))) if catalog else None
+        if device is None or catalog is None:
+            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+        certificates = catalog.certificates
+        if certificates is None or not certificates.can_issue:
+            raise HTTPException(404, "This server doesn't hand out certificates.")
+        try:
+            name = catalog.certificate_name(device.id, certificates.presented(request.headers))
+            csr = read_request(body.get("csr"))
+            recent = [t for t in asked.get(device.id, []) if time.monotonic() - t < 3600]
+            if len(recent) >= CERTIFICATES_PER_HOUR:
+                raise HTTPException(429, "Too many certificates. Try again in an hour.")
+            asked[device.id] = [*recent, time.monotonic()]
+            chain = certificates.issue(name, csr)
+        except NotFound:
+            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Bearer"}) from None
+        except Refused as refused:
+            raise HTTPException(403, str(refused)) from None
+        except BadRequest as exc:
+            raise HTTPException(400, str(exc)) from None
+        except CaProblem as exc:
+            logger.error("No certificate for %s: %s", device.name, exc)
+            raise HTTPException(502, "The certificate authority didn't answer as it should.") from None
+        logger.info("Got a certificate for %s", device.name)
+        return {"certificate": chain}
+
     @app.websocket("/v1/realtime")
     async def realtime_endpoint(ws: WebSocket) -> None:
         await ws.accept()
@@ -336,8 +391,20 @@ def create_app(
                 await ws.close(code=4004, reason="Model not available")
                 return
 
-            assert models is not None
-            uses = models.uses(device, model_name)
+            assert models is not None and catalog is not None
+            shown, rule = None, models.certificate_rule(model_name)
+            if rule != "off":
+                shown = catalog.certificates.presented(ws.headers) if catalog.certificates else None
+                try:
+                    await asyncio.to_thread(catalog.use_certificate, device.id, shown, rule == "required")
+                except Refused as refused:
+                    logger.warning("Rejected connection: %s, %s", device.name, refused)
+                    await ws.close(code=4003, reason=str(refused))
+                    return
+                except NotFound:  # the key was removed a moment ago
+                    await ws.close(code=4001, reason="Unauthorized")
+                    return
+            uses = models.uses(device, model_name, shown)
 
         session_id = service.register(device.name if device else None, model_name, uses)
 
@@ -400,6 +467,9 @@ def create_app(
             # first turn.
             clean_session(pipeline)
 
+            if uses is not None and uses.certificate is not None:
+                # So that the device can show it. Clients ignore events they don't know.
+                await ws.send_json({"type": "s2s.security", "client_certificate": True})
             await _send_event(ws, service.build_session_created(session_id))
 
             while not stop_event.is_set():

@@ -14,6 +14,9 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
   changed model waits until nobody is speaking. It can also test each service, show who is connected,
   and block a person. Off by default; without it nothing changes. See `docs/MANAGEMENT.md`.
 - `python -m speech_to_speech.management` lists and revokes device keys on the server itself.
+- **Device certificates (mTLS).** Each model can ask devices for a certificate as well as their key: `off` (the default),
+  `optional` or `required`. The first certificate ties the key to it, so a stolen key alone is useless. s2s follows the
+  revocation list of a step-ca server, and can hand out certificates to devices. See `docs/CERTIFICATES.md`.
 - **speaker-id 0.7.0** has a management API too (`SPEAKER_ID_UNIFIED_ACCESS=True`, port 9101): voices can have an
   owner, be renamed, and be blocked, which makes them come out as "unknown". See `docs/SPEAKER_ID.md`.
 

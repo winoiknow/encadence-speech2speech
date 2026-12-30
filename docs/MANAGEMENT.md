@@ -69,6 +69,7 @@ Acting-Person: <ID of who is asking, for the log>
 | `/connections`, `/models`, `/keys` | GET, POST | List, add |
 | `/connections/{id}`, `/models/{id}`, `/keys/{id}` | GET, PATCH, DELETE | Read, change, remove |
 | `/keys/{id}/replace` | POST | A new key; the old one stops at once |
+| `/keys/{id}/certificate` | DELETE | Let the device in with its key alone once more, see [CERTIFICATES.md](CERTIFICATES.md) |
 | `/connections/{id}/test`, `/models/{id}/test` | POST | Try the real services |
 | `/sessions`, `/sessions/{id}` | GET, DELETE | Who is connected; end one |
 | `/usage` | GET | Totals since the start |
@@ -85,7 +86,7 @@ The settings of connections and models are those of the [models file](MODELS.md)
 - `has_api_key` for connections, instead of the key itself.
 
 ```json
-{"id": "k_5e0f…", "revision": 1, "name": "Kitchen speaker", "owner": null, "models": ["m_19c2…"], "last_used": null}
+{"id": "k_5e0f…", "revision": 1, "name": "Kitchen speaker", "owner": null, "models": ["m_19c2…"], "last_used": null, "certificate": null}
 ```
 
 - A PATCH changes only what it contains. `"api_key": null` removes a saved key.
@@ -108,6 +109,7 @@ and `too_many` (429, another test is running).
 | Change | Open connections |
 |---|---|
 | Key removed or replaced, its owner blocked, or a model taken from it | Closed within a second |
+| Certificate revoked at the CA | Closed within about half a minute |
 | Model or connection changed | Closed once nobody has spoken for 30 seconds. The device gets the new settings when it reconnects |
 | Anything added | Usable at once |
 

@@ -71,6 +71,12 @@ services:
       MANAGEMENT_API_KEY: ${MANAGEMENT_API_KEY:-}
       MANAGEMENT_LISTEN_HOST: 0.0.0.0  # inside the container; MANAGEMENT_BIND says who can reach it
       S2S_SECRETS_KEY: ${S2S_SECRETS_KEY:-}
+      # ── Device certificates (docs/CERTIFICATES.md) ─────────────────────
+      MTLS_PROXY_SECRET: ${MTLS_PROXY_SECRET:-}
+      CA_URL: ${CA_URL:-}
+      CA_ROOTS: ${CA_ROOTS:-/data/ca-roots.pem}
+      CA_PROVISIONER: ${CA_PROVISIONER:-}
+      CA_KEY_FILE: ${CA_KEY_FILE:-}
 
       # ── Multi-session (remote profile only) ────────────────────────────
       # Concurrent realtime sessions. 1 = today's single-session behavior;
