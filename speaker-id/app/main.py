@@ -25,6 +25,7 @@ import hashlib
 import logging
 import os
 import secrets
+import sys
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -34,7 +35,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, mailer, recordings
+from . import auth, mailer, management, recordings
 
 from .audio import decode_to_f32_16k
 from .decision import Verdict, decide
@@ -61,7 +62,7 @@ from .store import SqliteNumpyStore
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info").upper())
 logger = logging.getLogger("speaker_id")
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 MIN_SAMPLE_SECONDS = float(os.environ.get("MIN_SAMPLE_SECONDS", "2.0"))
 EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL") or REDIMNET_B6
@@ -117,7 +118,9 @@ async def lifespan(app: FastAPI):
     if recordings.SAVE_AUDIO_DIR:
         logger.warning("SAVE_AUDIO_DIR is set: voice recordings are being kept in %s", recordings.SAVE_AUDIO_DIR)
     auth.log_startup_state()  # warn loudly if the admin gate is open
-    yield
+    async with management.running(auth.get_config().unified, sys.modules[__name__]) as address:
+        _state["management"] = address
+        yield
     _state.clear()
 
 
@@ -161,7 +164,7 @@ async def identify(file: UploadFile = File(...), sample_rate: int | None = Form(
     v = decide(store.query(emb, top_k=5), SIMILARITY_THRESHOLD, AMBIGUOUS_MARGIN)
     logger.info("identify: decision=%s id=%s score=%.3f rup=%.3f speech=%.1fs",
                 v.decision, v.speaker_id, v.score, v.runner_up_score, len(speech) / SR)
-    recordings.save("turn", f"{v.decision}-{v.name or 'none'}-{v.score:.2f}", data)
+    recordings.save("turn", f"{v.decision}-{v.name or 'none'}-{v.score:.2f}", data, voice=v.speaker_id or "")
     return IdentifyResponse(
         decision=v.decision, speaker_id=v.speaker_id, name=v.name,
         score=round(v.score, 4), runner_up_score=round(v.runner_up_score, 4),
@@ -266,10 +269,14 @@ def create_speaker(body: SpeakerCreate, admin: dict = Depends(auth.require_admin
 @app.post("/v1/speakers/{speaker_id}/samples", response_model=AddSampleResponse)
 async def add_sample(speaker_id: str, file: UploadFile = File(...),
                      admin: dict = Depends(auth.require_admin)) -> AddSampleResponse:
+    return enroll(speaker_id, await file.read(), source=file.filename or "")
+
+
+def enroll(speaker_id: str, data: bytes, source: str) -> AddSampleResponse:
+    """Add one recording to a voice. Raises 400 or 422 with the reason if it's unusable, 404 if there's no such voice."""
     embedder, store = _state["embedder"], _state["store"]
-    if not any(s.speaker_id == speaker_id for s in store.list_speakers()):
+    if store.speaker(speaker_id) is None:  # maybe deleted during the upload
         raise HTTPException(status_code=404, detail=f"unknown speaker_id {speaker_id}")
-    data = await file.read()
     try:
         audio = decode_to_f32_16k(data)
     except Exception as e:
@@ -284,9 +291,9 @@ async def add_sample(speaker_id: str, file: UploadFile = File(...),
         emb = embedder.embed(q.audio)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"embed failed: {e}")
-    sample_id = store.add_embedding(speaker_id, emb, sample_source=file.filename or "")
-    recordings.save("enroll", speaker_id, data)
-    total = next((s.samples for s in store.list_speakers() if s.speaker_id == speaker_id), 0)
+    sample_id = store.add_embedding(speaker_id, emb, sample_source=source)
+    recordings.save("enroll", "", data, voice=speaker_id)
+    total = getattr(store.speaker(speaker_id), "samples", 0)
     logger.info("add_sample: speaker=%s accepted %.1fs (rms=%.3f) → %d samples", speaker_id, q.duration_s, q.rms, total)
     return AddSampleResponse(speaker_id=speaker_id, sample_id=sample_id, samples=total, duration_s=round(q.duration_s, 2))
 
@@ -319,6 +326,7 @@ def delete_speaker(speaker_id: str, admin: dict = Depends(auth.require_admin)) -
     store = _state["store"]
     if not store.delete_speaker(speaker_id):
         raise HTTPException(status_code=404, detail=f"unknown speaker_id {speaker_id}")
+    recordings.forget(speaker_id)
     return {"deleted": speaker_id}
 
 
@@ -428,28 +436,12 @@ def invite_consent(token: str) -> InvitePage:
 @app.post("/v1/invite/{token}/samples", response_model=AddSampleResponse)
 async def invite_add_sample(token: str, file: UploadFile = File(...)) -> AddSampleResponse:
     inv, _name = _validate_invite(token)
-    embedder, store = _state["embedder"], _state["store"]
+    store = _state["store"]
     if not store.consent_status(inv.speaker_id):
         raise HTTPException(status_code=403, detail="consent required before recording")
-    data = await file.read()
-    try:
-        audio = decode_to_f32_16k(data)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"bad audio: {e}")
-    q = check_sample(audio, min_seconds=MIN_SAMPLE_SECONDS)
-    if not q.ok:
-        raise HTTPException(status_code=422, detail=q.reason)
-    try:
-        emb = embedder.embed(q.audio)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"embed failed: {e}")
-    sample_id = store.add_embedding(inv.speaker_id, emb, sample_source=f"invite:{inv.id}")
+    added = enroll(inv.speaker_id, await file.read(), source=f"invite:{inv.id}")
     store.touch_invite(inv.id)
-    recordings.save("enroll", inv.speaker_id, data)
-    total = next((s.samples for s in store.list_speakers() if s.speaker_id == inv.speaker_id), 0)
-    logger.info("invite %s: speaker=%s accepted %.1fs → %d samples", inv.id, inv.speaker_id, q.duration_s, total)
-    return AddSampleResponse(speaker_id=inv.speaker_id, sample_id=sample_id, samples=total,
-                             duration_s=round(q.duration_s, 2))
+    return added
 
 
 @app.post("/v1/invite/{token}/test")

@@ -14,11 +14,20 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
   changed model waits until nobody is speaking. It can also test each service, show who is connected,
   and block a person. Off by default; without it nothing changes. See `docs/MANAGEMENT.md`.
 - `python -m speech_to_speech.management` lists and revokes device keys on the server itself.
+- **speaker-id 0.7.0** has a management API too (`SPEAKER_ID_UNIFIED_ACCESS=True`, port 9101): voices can have an
+  owner, be renamed, and be blocked, which makes them come out as "unknown". See `docs/SPEAKER_ID.md`.
 
 ### Changed
 
 - New dependency: `cryptography`.
+- speaker-id: deleting a voice now also deletes its saved recordings, if any were kept, and overwrites its voiceprints
+  in the database file.
 - `docker-compose.yml` adds a `s2s_data` volume and port 8766, which only this machine can reach by default.
+
+### Fixed
+
+- speaker-id: recognizing someone at the exact moment a voice was added or deleted could use the wrong name.
+- The tests of speaker-id's sign-in were skipped on GitHub because packages were missing there.
 
 ---
 
