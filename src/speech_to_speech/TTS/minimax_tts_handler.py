@@ -71,6 +71,7 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         cancel_scope: CancelScope | None = None,
         limiter: ConcurrencyLimiter | None = None,
+        public_only: bool = False,
     ) -> None:
         self.limiter = limiter or TTS_LIMITER
         self.should_listen = should_listen
@@ -80,6 +81,7 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         self.model = model
         self.speed = speed
         self.timeout = timeout
+        self.public_only = public_only
         self.connect_url = ws_url
         if group_id:
             sep = "&" if "?" in ws_url else "?"
@@ -135,7 +137,12 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         try:
             self.limiter.acquire(lambda: self._stop_waiting(gen))
             has_slot = True
-            ws = WSClient(self.connect_url, {"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout)
+            ws = WSClient(
+                self.connect_url,
+                {"Authorization": f"Bearer {self.api_key}"},
+                timeout=self.timeout,
+                public_only=self.public_only,
+            )
             ws.recv()  # connected_success
             if DEBUG_MODE:
                 logger.info("MiniMaxTTS: stream opened (gen=%s, model=%s)", gen, self.model)

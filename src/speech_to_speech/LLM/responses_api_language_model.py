@@ -47,6 +47,7 @@ from speech_to_speech.pipeline.messages import (
     TokenUsage,
 )
 from speech_to_speech.utils.concurrency import LLM_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
+from speech_to_speech.utils.public_only import http_client
 from speech_to_speech.utils.utils import _generate_id
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         backend_hermes: bool | None = None,  # None: BACKEND_HERMES decides
         limiter: ConcurrencyLimiter | None = None,
         warm_up: bool = True,
+        public_only: bool = False,
         **_kwargs: Any,
     ) -> None:
         if limiter is not None:
@@ -150,7 +152,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         )
 
         self.user_role = user_role
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        self.client = OpenAI(api_key=api_key, base_url=base_url, http_client=http_client(True) if public_only else None)
         self._extra_body = (
             {"chat_template_kwargs": {"enable_thinking": False}}
             if disable_thinking

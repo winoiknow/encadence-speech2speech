@@ -18,6 +18,7 @@ from speech_to_speech.debug import print_speech
 from speech_to_speech.pipeline.handler_types import STTIn, STTOut
 from speech_to_speech.pipeline.messages import Transcription
 from speech_to_speech.utils.concurrency import STT_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
+from speech_to_speech.utils.public_only import http_client
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
         diarize_enabled: bool = False,  # SPEAKER_DIARIZE_ENABLED — carry audio forward
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         limiter: ConcurrencyLimiter | None = None,
+        public_only: bool = False,
     ) -> None:
         self.limiter = limiter or STT_LIMITER
         self.model = model
@@ -77,7 +79,7 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
         self.endpoint = base_url.rstrip("/") + "/v1/audio/transcriptions"
         self.headers = {"Authorization": f"Bearer {api_key}"}
         self.timeout = timeout
-        self._client = httpx.Client(timeout=self.timeout)
+        self._client = http_client(public_only, timeout=self.timeout)
         # Speaker identification runs concurrently with the transcribe round-trip
         # (both network-bound → overlap → ~0 added latency). None → disabled.
         self.speaker_client = speaker_client

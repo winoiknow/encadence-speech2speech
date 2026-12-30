@@ -68,6 +68,8 @@ class _Connection(_Strict):
     max_concurrent: int = Field(default=0, ge=0)  # 0 = no limit
     max_wait_s: float = Field(default=DEFAULT_WAIT_S, gt=0)
     timeout_s: Optional[float] = Field(default=None, gt=0)
+    # Refuse to reach into the local network: for addresses that someone other than an admin entered.
+    public_only: bool = False
 
 
 class OpenAISTT(_Connection):
@@ -372,6 +374,7 @@ class ModelCatalog:
         # The OpenAI client refuses an empty key, and would otherwise read OPENAI_API_KEY.
         values["api_key"] = connection.api_key.get_secret_value() or "sk-unused"
         values["limiter"] = self._limiters[name]
+        values["public_only"] = connection.public_only
         if connection.timeout_s is not None:
             values[timeout_field] = connection.timeout_s
         vars(kwargs).update(values)
@@ -425,6 +428,8 @@ _KINDS = {"llm": {"openai-llm", "hermes"}, "stt": {"openai-stt"}, "tts": {"opena
 
 
 def check_connection(conn: Any) -> None:
+    if conn.public_only and not conn.url.startswith(("https://", "wss://")):
+        raise Problem("url", "The address must start with https:// or wss://.")
     if conn.type in ("hermes", "minimax", "elevenlabs") and not conn.api_key.get_secret_value():
         raise Problem("api_key", f"{conn.type} needs an api_key")
     if conn.type == "elevenlabs" and not re.fullmatch(r"pcm_\d+|ulaw_8000", conn.output_format):

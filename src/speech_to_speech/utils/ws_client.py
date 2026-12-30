@@ -19,16 +19,21 @@ import ssl
 import struct
 import urllib.parse
 
+from speech_to_speech.utils.public_only import NOT_ENCRYPTED, NotPublic, public_address
+
 
 class WSClient:
-    def __init__(self, url: str, headers: dict | None = None, timeout: float = 20.0):
+    def __init__(self, url: str, headers: dict | None = None, timeout: float = 20.0, public_only: bool = False):
         u = urllib.parse.urlsplit(url)
         host = u.hostname
         if host is None:
             raise ValueError(f"invalid ws url: {url!r}")
         port = u.port or (443 if u.scheme == "wss" else 80)
         path = (u.path or "/") + (("?" + u.query) if u.query else "")
-        s = socket.create_connection((host, port), timeout=timeout)
+        if public_only and u.scheme != "wss":
+            raise NotPublic(NOT_ENCRYPTED)
+        address = public_address(host, port) if public_only else host
+        s = socket.create_connection((address, port), timeout=timeout)
         if u.scheme == "wss":
             s = ssl.create_default_context().wrap_socket(s, server_hostname=host)
         key = base64.b64encode(secrets.token_bytes(16)).decode()
