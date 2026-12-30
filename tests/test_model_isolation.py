@@ -16,6 +16,7 @@ import torch
 import websockets
 
 from speech_to_speech import s2s_pipeline
+from speech_to_speech.management.setup import prepare
 from speech_to_speech.model_catalog import load_catalog
 from speech_to_speech.pipeline.session_pipeline import HandlerFactory
 from speech_to_speech.utils.thread_manager import ThreadManager
@@ -35,7 +36,7 @@ class LoudnessVAD:
 
 
 class Rig:
-    def __init__(self, tmp_path, monkeypatch, timing, limits=None, env_model=None):
+    def __init__(self, tmp_path, monkeypatch, timing, limits=None, env_model=None, managed=None):
         self.fakes = stress.StandIns(timing)
         threading.Thread(target=self.fakes.serve_forever, daemon=True).start()
         path = tmp_path / "models.yaml"
@@ -53,7 +54,18 @@ class Rig:
             args.elevenlabs_tts_handler_kwargs,
             args.minimax_tts_handler_kwargs,
         )
-        self.factory = HandlerFactory(args, load_catalog(str(path)))
+        if managed is None:
+            self.factory = HandlerFactory(args, load_catalog(str(path)))
+        else:
+            env = {
+                "UNIFIED_SYSTEM_ACCESS": "True",
+                "MANAGEMENT_API_KEY": managed,
+                "MANAGEMENT_PORT": str(stress._free_port()),
+                "S2S_SECRETS_KEY": "s" * 32,
+                "S2S_DATA_DIR": str(tmp_path / "data"),
+                "S2S_MODELS_FILE": str(path),
+            }
+            self.factory = HandlerFactory(args, *prepare(env, None))
         monkeypatch.setattr(self.factory, "_new_vad_model", LoudnessVAD)
         monkeypatch.setattr(self.factory, "prewarm_vad", lambda: None)
         self.server = ThreadManager([self.factory.build_realtime_server()])
@@ -69,6 +81,10 @@ class Rig:
             except OSError:
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
+
+    @property
+    def service(self):
+        return self.server.handlers[0].service
 
     def close(self):
         self.server.stop()

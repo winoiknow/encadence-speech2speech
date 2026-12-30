@@ -167,12 +167,16 @@ class ConnState(BaseModel):
     # SERVER_API_KEY, which always gets the model from the environment.
     device: Optional[str] = None
     model_name: Optional[str] = None
+    uses: Any = None  # the key and settings it started with (model_catalog.Uses), if they can change
     runtime_config: RuntimeConfig = Field(default_factory=RuntimeConfig)
     # Observability (Phase D): wall-clock connect time and last-client-activity
     # time. last_activity_at is bumped on every inbound client event (touch) and
     # drives both /v1/sessions reporting and the optional idle reaper.
     connected_at: float = Field(default_factory=time.time)
     last_activity_at: float = Field(default_factory=time.time)
+    # When someone last spoke, user or assistant, and whether the user is speaking now.
+    last_spoken_at: float = Field(default_factory=time.time)
+    user_speaking: bool = False
     in_response: bool = False
     audio_buffer_has_data: bool = False
     audio_remainder: bytes = b""
@@ -223,6 +227,7 @@ class RealtimeService:
         # disconnect). The per-connection unit of isolation; queues/events are
         # read from here in preference to the startup singletons.
         self._pipelines: dict[str, Any] = {}
+        self.end_requests: set[str] = set()  # sessions the management API wants ended
         self.total_usage = GlobalUsageMetrics()
         # Serializes server-wide usage rollups. Connection register/unregister and
         # error recording all happen on the asyncio event-loop thread today, but
@@ -258,10 +263,10 @@ class RealtimeService:
 
     # ── Connection lifecycle ─────────────────────
 
-    def register(self, device: str | None = None, model_name: str | None = None) -> str:
+    def register(self, device: str | None = None, model_name: str | None = None, uses: Any = None) -> str:
         """Register a new connection and return its session_id."""
         state = ConnState(
-            runtime_config=RuntimeConfig(chat=Chat(self._chat_size)), device=device, model_name=model_name
+            runtime_config=RuntimeConfig(chat=Chat(self._chat_size)), device=device, model_name=model_name, uses=uses
         )
         if model_name is not None:
             state.runtime_config.session.model = model_name
@@ -272,6 +277,7 @@ class RealtimeService:
 
     def unregister(self, conn_id: str) -> None:
         st = self._conns.pop(conn_id, None)
+        self.end_requests.discard(conn_id)
         if st is not None:
             # Suppress any in-flight compaction splice so a daemon worker can't
             # mutate a Chat tied to a closed session, and don't make further
@@ -290,6 +296,10 @@ class RealtimeService:
     def _state(self, conn_id: str) -> ConnState:
         return self._conns[conn_id]
 
+    def uses(self, conn_id: str) -> Any:
+        st = self._conns.get(conn_id)
+        return st and st.uses
+
     @property
     def connection_ids(self) -> list[str]:
         return list(self._conns)
@@ -299,6 +309,17 @@ class RealtimeService:
         st = self._conns.get(conn_id)
         if st is not None:
             st.last_activity_at = time.time()
+
+    def quiet_for(self, conn_id: str) -> float:
+        """Seconds since anyone spoke. Silence from an open microphone doesn't count as speech."""
+        st, pipeline = self._conns[conn_id], self._pipelines.get(conn_id)
+        quiet = time.time() - st.last_spoken_at
+        speaking = st.user_speaking and quiet < 120  # should the end of the speech have gone missing
+        if speaking or st.in_response or (pipeline is not None and pipeline.response_playing.is_set()):
+            if not speaking:
+                st.last_spoken_at = time.time()
+            return 0.0
+        return quiet
 
     # ── Observability ────────────────────────────────
 
@@ -434,6 +455,10 @@ class RealtimeService:
 
     def dispatch_pipeline_event(self, conn_id: str, event: PipelineEvent) -> list[ServerEvent]:
         """Route a pipeline text_output_queue event to the appropriate handler."""
+        st = self._state(conn_id)
+        st.last_spoken_at = time.time()
+        if isinstance(event, (SpeechStartedEvent, SpeechStoppedEvent)):
+            st.user_speaking = isinstance(event, SpeechStartedEvent)
         handler = self._pipeline_dispatch.get(type(event))
         if handler is None:
             logger.debug("Unhandled pipeline event type: %s", type(event).__name__)
