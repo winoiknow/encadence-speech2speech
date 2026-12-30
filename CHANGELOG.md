@@ -4,6 +4,30 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [0.8.0] — unreleased
+
+### Added
+
+- **Several models on one server.** An optional models file (`S2S_MODELS_FILE`) lists services,
+  models and one key per device; a device chooses a model by name. Each model has its own LLM, voice,
+  history, limits and list of speaker names. Without the file nothing changes, and `SERVER_API_KEY`
+  keeps getting the model from `.env`. See `docs/MODELS.md`.
+- **Voice servers that only have OpenAI's own `/v1/audio/speech`** now work: set
+  `TTS_OPENAI_PATH=/v1/audio/speech`.
+- `/v1/sessions` shows each session's device and model.
+- `scripts/stress_sessions.py` checks with marked audio that callers never get each other's words,
+  sound or history.
+
+### Fixed
+
+- **A session stopped hearing anything after speech-to-text failed or found no words**, until the
+  client reconnected. It now keeps listening, and after a failure it asks the user to repeat.
+- With `*_MAX_CONCURRENCY` set, a turn could wait forever for a free slot. It now gives up after
+  10 seconds, or at once when interrupted.
+- `TTS_MAX_CONCURRENCY` had no effect with MiniMax and ElevenLabs.
+
+---
+
 ## [0.7.1] — 2026-12-29
 
 ### Fixed

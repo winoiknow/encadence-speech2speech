@@ -44,16 +44,19 @@ class SessionHandler(RealtimeBaseHandler):
                 _type="invalid_session_type",
             )
 
+        st = self._state(conn_id)
         model = getattr(s, "model", None)
-        if model is not None:
+        if model is not None and st.model_name is None:
             logger.info(f"Session model set to: {model}")
 
-        cfg = self._state(conn_id).runtime_config
+        cfg = st.runtime_config
         current = cfg.session
         if current is None:
             cfg.session = s
         else:
             cfg.apply_session_update(s)
+        if st.model_name is not None:  # chosen at connect time; it can't change during a call
+            cfg.session.model = st.model_name
         out = cfg.session.audio.output if (cfg.session.audio and cfg.session.audio.output) else None
         fmt = getattr(out, "format", None)
         logger.info(

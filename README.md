@@ -103,6 +103,11 @@ All options can be set via CLI flags or environment variables.  Copy `.env.sampl
 |---|---|---|---|
 | `--server_api_key` | `SERVER_API_KEY` | *(unset — auth disabled)* | Bearer token clients must supply in `Authorization: Bearer <key>`. Omit or leave empty to run without authentication. |
 
+### Several models
+
+One server can offer several models, each with its own LLM, voice and history, and give every device
+its own key. See **[Several models on one server](docs/MODELS.md)**.
+
 ### STT (`--stt openai-remote`)
 
 | CLI flag | Env var | Default | Description |
@@ -118,11 +123,11 @@ Pick where speech is synthesized. In the Compose file `TTS_SOURCE` drives the `-
 
 | `TTS_SOURCE` | Handler | Use when |
 |---|---|---|
-| `openai-remote` *(default)* | `RemoteOpenAITTSHandler` → any OpenAI-compatible `/v1/audio/speech/stream` endpoint | You run an on-prem / self-hosted TTS server |
+| `openai-remote` *(default)* | `RemoteOpenAITTSHandler` → any OpenAI-compatible speech endpoint | You run an on-prem / self-hosted TTS server |
 | `elevenlabs` | `ElevenLabsTTSHandler` → ElevenLabs cloud TTS | No on-site TTS server; you have an ElevenLabs subscription |
 | `minimax` | `MiniMaxTTSHandler` → MiniMax T2A v2 WebSocket | You need **voice cloning** with low latency (~0.5 s TTFB, streaming pcm@16k) |
 
-#### TTS — `openai-remote` (OpenAI-compatible `/v1/audio/speech/stream`)
+#### TTS — `openai-remote` (any OpenAI-compatible server)
 
 | CLI flag | Env var | Default | Description |
 |---|---|---|---|
@@ -130,6 +135,7 @@ Pick where speech is synthesized. In the Compose file `TTS_SOURCE` drives the `-
 | `--tts_openai_api_key` | `TTS_OPENAI_API_KEY` | `sk-unused` | Auth key |
 | `--tts_openai_voice` | `TTS_OPENAI_VOICE` | `default` | Voice name |
 | `--tts_openai_model` | `TTS_OPENAI_MODEL` | `tts-1` | Model name sent in TTS requests |
+| `--tts_openai_path` | `TTS_OPENAI_PATH` | `/v1/audio/speech/stream` | Set `/v1/audio/speech` for servers that only have OpenAI's own endpoint |
 
 #### TTS — `elevenlabs` (ElevenLabs cloud)
 

@@ -52,11 +52,13 @@ class TranscriptionNotifier(BaseHandler[STTOut, Union[STTOut, LLMIn]]):
 
         speaker = None
         audio_wav = None
+        failed = False
         if isinstance(transcription, Transcription):
             text = transcription.text
             language_code = transcription.language_code
             speaker = transcription.speaker
             audio_wav = transcription.audio_wav  # set only when diarization is on
+            failed = transcription.failed
         else:
             text = transcription
             language_code = None
@@ -80,6 +82,7 @@ class TranscriptionNotifier(BaseHandler[STTOut, Union[STTOut, LLMIn]]):
             self.text_output_queue.put(
                 TranscriptionCompletedEvent(
                     transcript=transcript,
+                    failed=failed,
                     language_code=language_code,
                     speaker=(speaker.model_dump() if speaker is not None else None),
                     audio_wav=audio_wav,  # forwarded to the service for off-hot-path diarize

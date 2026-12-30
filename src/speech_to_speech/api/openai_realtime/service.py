@@ -12,6 +12,7 @@ from openai.types.realtime import (
     ConversationItemCreateEvent,
     ConversationItemInputAudioTranscriptionCompletedEvent,
     ConversationItemInputAudioTranscriptionDeltaEvent,
+    ConversationItemInputAudioTranscriptionFailedEvent,
     InputAudioBufferAppendEvent,
     InputAudioBufferSpeechStartedEvent,
     InputAudioBufferSpeechStoppedEvent,
@@ -54,7 +55,7 @@ from speech_to_speech.pipeline.events import (
     TranscriptionCompletedEvent,
     TranscriptionCorrectedEvent,
 )
-from speech_to_speech.pipeline.messages import GenerateResponseRequest
+from speech_to_speech.pipeline.messages import EndOfResponse, GenerateResponseRequest, LLMResponseChunk
 from speech_to_speech.pipeline.queue_types import TextEventItem, TextPromptItem
 from speech_to_speech.utils.resample import StreamResampler
 from speech_to_speech.utils.utils import _generate_id
@@ -93,6 +94,7 @@ ServerEvent = Union[
     InputAudioBufferSpeechStoppedEvent,
     ConversationItemCreatedEvent,
     ConversationItemInputAudioTranscriptionDeltaEvent,
+    ConversationItemInputAudioTranscriptionFailedEvent,
     ConversationItemInputAudioTranscriptionCompletedEvent,
     ResponseCreatedEvent,
     ResponseDoneEvent,
@@ -161,6 +163,10 @@ class ConnState(BaseModel):
 
     session_id: str = Field(default_factory=lambda: _generate_id("session"))
     conversation_id: str = Field(default_factory=lambda: _generate_id("conv"))
+    # From the models file: which device connected, and the model it uses. None with
+    # SERVER_API_KEY, which always gets the model from the environment.
+    device: Optional[str] = None
+    model_name: Optional[str] = None
     runtime_config: RuntimeConfig = Field(default_factory=RuntimeConfig)
     # Observability (Phase D): wall-clock connect time and last-client-activity
     # time. last_activity_at is bumped on every inbound client event (touch) and
@@ -252,9 +258,13 @@ class RealtimeService:
 
     # ── Connection lifecycle ─────────────────────
 
-    def register(self) -> str:
+    def register(self, device: str | None = None, model_name: str | None = None) -> str:
         """Register a new connection and return its session_id."""
-        state = ConnState(runtime_config=RuntimeConfig(chat=Chat(self._chat_size)))
+        state = ConnState(
+            runtime_config=RuntimeConfig(chat=Chat(self._chat_size)), device=device, model_name=model_name
+        )
+        if model_name is not None:
+            state.runtime_config.session.model = model_name
         self._conns[state.session_id] = state
         with self._usage_lock:
             self.total_usage.connections += 1
@@ -315,6 +325,8 @@ class RealtimeService:
                 {
                     "session_id": conn_id,
                     "conversation_id": st.conversation_id,
+                    "device": st.device,
+                    "model": st.model_name,
                     "state": self._session_state(conn_id),
                     "connected_at": st.connected_at,
                     "last_activity_at": st.last_activity_at,
@@ -355,6 +367,11 @@ class RealtimeService:
     def _should_listen_for(self, conn_id: str) -> ThreadingEvent | None:
         pipeline = self._pipelines.get(conn_id)
         return pipeline.should_listen if pipeline is not None else self.should_listen
+
+    def _speaker_client_for(self, conn_id: str) -> Any | None:
+        """The session's own speaker client: it only knows the names its model may see."""
+        pipeline = self._pipelines.get(conn_id)
+        return pipeline.speaker_client if pipeline is not None else self.speaker_client
 
     # ── Client event parsing ─────────────────────
 
@@ -427,10 +444,11 @@ class RealtimeService:
 
     def _on_transcription_completed(self, conn_id: str, event: TranscriptionCompletedEvent) -> list[ServerEvent]:
         """Handle a final STT transcription: emit protocol event, append to chat, trigger LM."""
-        events = self.conversation.on_transcription_completed(conn_id, event)
-
         st = self._state(conn_id)
         cfg = st.runtime_config
+        if event.failed:
+            return self._on_transcription_failed(conn_id)
+        events = self.conversation.on_transcription_completed(conn_id, event)
         transcript = event.transcript
         if transcript:
             cfg.chat.add_item(make_user_message(transcript))
@@ -458,12 +476,29 @@ class RealtimeService:
         # a correction (or drops on any failure). The session's text_output queue is
         # captured now so the worker emits to the right connection.
         text_output = self._text_output_queue(conn_id)
-        if self.diarize_enabled and event.audio_wav and self._diarize_pool is not None and text_output is not None:
-            self._diarize_pool.submit(self._diarize_and_emit, input_item_id, event.audio_wav, text_output)
+        client = self._speaker_client_for(conn_id)
+        if client is not None and event.audio_wav and self._diarize_pool is not None and text_output is not None:
+            self._diarize_pool.submit(self._diarize_and_emit, input_item_id, event.audio_wav, text_output, client)
 
         return events
 
-    def _diarize_and_emit(self, item_id: str, wav: bytes, text_output: Queue[TextEventItem]) -> None:
+    def _on_transcription_failed(self, conn_id: str) -> list[ServerEvent]:
+        """Speech-to-text didn't answer: say so, instead of leaving the user waiting.
+
+        Not an ``error`` event: clients end the conversation on those.
+        """
+        events: list[ServerEvent] = [self.conversation.transcription_failed(conn_id)]
+        pipeline = self._pipelines.get(conn_id)
+        if pipeline is not None:
+            cfg = self._state(conn_id).runtime_config
+            pipeline.lm_response.put(
+                LLMResponseChunk(text="Sorry, I couldn't make that out. Could you say it again?", runtime_config=cfg)
+            )
+            pipeline.lm_response.put(EndOfResponse())
+            events.extend(self.response.begin_turn_response(conn_id))
+        return events
+
+    def _diarize_and_emit(self, item_id: str, wav: bytes, text_output: Queue[TextEventItem], client: Any) -> None:
         """Worker: diarize off the hot path and emit a correction for ``item_id``.
 
         Runs in the diarize pool thread. Never raises (the client never raises and
@@ -473,8 +508,7 @@ class RealtimeService:
         one-line follow-up.
         """
         try:
-            assert self.speaker_client is not None  # only scheduled when diarize is enabled
-            corr = self.speaker_client.diarize(wav, item_id=item_id, revision=1)
+            corr = client.diarize(wav, item_id=item_id, revision=1)
             logger.info(
                 "diarize correction for %s: rev=%d, %d span(s) %s",
                 item_id,

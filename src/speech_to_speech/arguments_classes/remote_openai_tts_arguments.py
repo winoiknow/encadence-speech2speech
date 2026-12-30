@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Optional
 
 
 @dataclass
@@ -37,10 +38,17 @@ class RemoteOpenAITTSHandlerArguments:
             "server's DEFAULT_SPEED can't slow playback. Env: TTS_OPENAI_SPEED."
         },
     )
-    tts_openai_source_sample_rate: int = field(
-        default_factory=lambda: int(os.environ.get("TTS_OPENAI_SOURCE_SAMPLE_RATE", "16000")),
+    tts_openai_path: str = field(
+        default_factory=lambda: os.environ.get("TTS_OPENAI_PATH") or "/v1/audio/speech/stream",
         metadata={
-            "help": "Fallback sample rate (Hz) for the TTS endpoint's output when it doesn't send an "
-            "X-Sample-Rate header. Env: TTS_OPENAI_SOURCE_SAMPLE_RATE."
+            "help": "Speech path on the TTS server. Set '/v1/audio/speech' for servers that only have "
+            "OpenAI's own endpoint. Env: TTS_OPENAI_PATH."
+        },
+    )
+    tts_openai_source_sample_rate: Optional[int] = field(
+        default_factory=lambda: int(os.environ.get("TTS_OPENAI_SOURCE_SAMPLE_RATE") or 0) or None,
+        metadata={
+            "help": "Sample rate (Hz) of the TTS endpoint's output when it doesn't send an X-Sample-Rate "
+            "header. Default: 24000 on '/v1/audio/speech', otherwise 16000. Env: TTS_OPENAI_SOURCE_SAMPLE_RATE."
         },
     )

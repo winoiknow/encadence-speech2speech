@@ -294,10 +294,16 @@ def main() -> None:
     # One HandlerFactory captures the prepared args. Imported here (not at module
     # top) to avoid a circular import — session_pipeline reuses get_*_handler /
     # initialize_queues_and_events from this module.
+    from speech_to_speech.model_catalog import ModelsFileError, load_catalog
     from speech_to_speech.pipeline.session_pipeline import HandlerFactory
     from speech_to_speech.utils.thread_manager import ThreadManager
 
-    factory = HandlerFactory(args)
+    try:
+        catalog = load_catalog(os.environ.get("S2S_MODELS_FILE"), args.module_kwargs.server_api_key)
+    except ModelsFileError as exc:
+        sys.exit(f"Not starting: {exc}")
+
+    factory = HandlerFactory(args, catalog)
 
     # Remote-only realtime build: the shared server is built once at startup; each
     # WebSocket connection builds + tears down its own SessionPipeline. Run the

@@ -18,8 +18,8 @@ import os
 import time
 from dataclasses import dataclass, field, fields
 from queue import Queue
-from threading import Event
-from typing import Any
+from threading import Event, Thread
+from typing import TYPE_CHECKING, Any
 
 from speech_to_speech.arguments_classes.speaker_id_arguments import SpeakerIdHandlerArguments
 from speech_to_speech.audio.echo_canceller import EchoCanceller
@@ -47,6 +47,9 @@ from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
 from speech_to_speech.utils.thread_manager import ThreadManager
 from speech_to_speech.utils.utils import short_sid
 from speech_to_speech.VAD.vad_handler import VADHandler
+
+if TYPE_CHECKING:
+    from speech_to_speech.model_catalog import ModelCatalog
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +130,9 @@ class SessionPipeline:
     # ── Per-session asyncio send task (set by the router at connect) ──
     send_task: asyncio.Task | None = field(default=None)
 
+    # Speaker-id client limited to the names this session's model may see, or None.
+    speaker_client: Any | None = field(default=None)
+
     def start(self) -> None:
         self.threads.start()
 
@@ -180,8 +186,9 @@ class HandlerFactory:
     callable per-session is plumbing, not logic.
     """
 
-    def __init__(self, args: ParsedArguments) -> None:
+    def __init__(self, args: ParsedArguments, catalog: ModelCatalog | None = None) -> None:
         self.args = args
+        self.catalog = catalog  # models file; None = only the model from the environment
 
         # Pre-warmed Silero VAD template (loaded once at startup by prewarm_vad();
         # each session gets an independent copy.deepcopy of it). None until warmed
@@ -290,7 +297,32 @@ class HandlerFactory:
         except Exception as e:
             logger.warning("LLM pre-warm failed (%s); the first session will warm on connect", e)
 
-    def build_session_pipeline(self, session_id: str) -> SessionPipeline:
+    def _warm_model(self, name: str) -> None:
+        assert self.catalog is not None
+        args = self.catalog.apply(name, self.args)
+        try:
+            t0 = time.perf_counter()
+            handler: Any = get_llm_handler(
+                args.module_kwargs,
+                Event(),
+                Queue(),
+                Queue(),
+                args.responses_api_language_model_handler_kwargs,
+            )
+            handler._do_warmup()
+            logger.info("Model %s: LLM warmed up in %.0f ms", name, (time.perf_counter() - t0) * 1000)
+        except Exception as e:
+            logger.warning("Model %s: LLM warm-up failed (%s); the model stays available", name, e)
+
+    def prewarm_models(self) -> None:
+        """Warm each LLM connection of the models file once, in the background, so one
+        that is down delays neither the start nor the other models."""
+        if self.catalog is None:
+            return
+        for name in self.catalog.one_model_per_llm():
+            Thread(target=self._warm_model, args=(name,), name=f"warm-{name}", daemon=True).start()
+
+    def build_session_pipeline(self, session_id: str, model_name: str | None = None) -> SessionPipeline:
         """Build one realtime session's pipeline: fresh queues/events/cancel
         scope/echo-canceller + the six core handlers, with **no** comms handler
         (the server is shared infra, built once by :meth:`build_realtime_server`).
@@ -299,11 +331,18 @@ class HandlerFactory:
         at once. Each works on its own copy of the settings: the session's
         ``cancel_scope`` and ``text_output`` queue are passed through them, and on
         shared objects a parallel build would hand them to the wrong session.
+
+        ``model_name`` picks a model from the models file; None uses the environment.
         """
-        args = ParsedArguments(**{f.name: copy.copy(getattr(self.args, f.name)) for f in fields(self.args)})
+        speaker_client = self.speaker_client
+        if model_name is None:
+            args = ParsedArguments(**{f.name: copy.copy(getattr(self.args, f.name)) for f in fields(self.args)})
+        else:
+            assert self.catalog is not None
+            args = self.catalog.apply(model_name, self.args)
+            speaker_client = self.catalog.limit_speakers(model_name, speaker_client)
         module_kwargs = args.module_kwargs
         speaker_args = self.speaker_args
-        speaker_client = self.speaker_client
 
         qe = initialize_queues_and_events()
         stop_event: Event = qe["stop_event"]
@@ -372,7 +411,7 @@ class HandlerFactory:
             args.remote_openai_stt_handler_kwargs,
             speaker_client=speaker_client if speaker_args.speaker_id_enabled else None,
             speaker_timeout=speaker_args.speaker_id_timeout,
-            diarize_enabled=speaker_args.speaker_diarize_enabled,
+            diarize_enabled=speaker_args.speaker_diarize_enabled and speaker_client is not None,
         )
 
         lm = get_llm_handler(
@@ -425,6 +464,7 @@ class HandlerFactory:
                 enabled=AEC_ENABLED,
                 backend=AEC_BACKEND,
             ),
+            speaker_client=speaker_client if speaker_args.speaker_diarize_enabled else None,
             handlers=core_handlers,
             # daemon=True: a per-session handler is torn down at disconnect; if one
             # is briefly stuck in a blocking call it must never hold up process exit.
@@ -469,7 +509,9 @@ class HandlerFactory:
         # cost low and avoids the cold first-connect spike.
         self.prewarm_vad()
         self.prewarm_smart_turn()
-        self.prewarm_llm()
+        if self.catalog is None or module_kwargs.server_api_key:  # else nobody can reach the .env model
+            self.prewarm_llm()
+        self.prewarm_models()
 
         return RealtimeServer(
             stop_event=Event(),
@@ -481,4 +523,5 @@ class HandlerFactory:
             speaker_client=self.speaker_client,
             speaker_diarize_enabled=self.speaker_args.speaker_diarize_enabled,
             max_sessions=max_sessions,
+            catalog=self.catalog,
         )

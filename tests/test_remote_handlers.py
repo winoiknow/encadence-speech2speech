@@ -129,8 +129,8 @@ class TestRemoteOpenAISTTHandler:
         assert files.get("model", (None, None))[1] == "whisper-1"
         assert files.get("response_format", (None, None))[1] == "verbose_json"
 
-    def test_empty_transcript_yields_nothing(self):
-        """An empty response text should produce no output."""
+    def test_empty_transcript_is_passed_on(self):
+        """Listening is paused until the turn gets a result, so an empty one counts too."""
         handler = _make_stt_handler()
         vad_audio = _make_vad_audio()
 
@@ -139,19 +139,19 @@ class TestRemoteOpenAISTTHandler:
         mock_response.json.return_value = {"text": "  "}
 
         with patch.object(handler._client, "post", return_value=mock_response):
-            results = list(handler.process(vad_audio))
+            (result,) = handler.process(vad_audio)
 
-        assert results == []
+        assert result.text == "" and not result.failed
 
-    def test_http_error_yields_nothing(self):
-        """An HTTP error should be caught and yield nothing (no crash)."""
+    def test_http_error_is_reported(self):
+        """An HTTP error should be caught and reported as a failed turn (no crash)."""
         handler = _make_stt_handler()
         vad_audio = _make_vad_audio()
 
         with patch.object(handler._client, "post", side_effect=httpx.ConnectError("refused")):
-            results = list(handler.process(vad_audio))
+            (result,) = handler.process(vad_audio)
 
-        assert results == []
+        assert result.text == "" and result.failed
 
     def test_upload_is_wav_container(self):
         """Uploaded bytes must be a valid RIFF/WAV container, not raw PCM."""

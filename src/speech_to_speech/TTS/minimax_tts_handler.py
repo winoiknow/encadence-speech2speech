@@ -17,6 +17,7 @@ from speech_to_speech.debug import DEBUG_MODE, print_speech
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
+from speech_to_speech.utils.concurrency import TTS_LIMITER, ConcurrencyLimiter, WaitCancelled
 from speech_to_speech.utils.ws_client import WSClient
 
 logger = logging.getLogger(__name__)
@@ -69,7 +70,9 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         timeout: float = 20.0,
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         cancel_scope: CancelScope | None = None,
+        limiter: ConcurrencyLimiter | None = None,
     ) -> None:
+        self.limiter = limiter or TTS_LIMITER
         self.should_listen = should_listen
         self.cancel_scope = cancel_scope
         self.api_key = api_key
@@ -98,6 +101,11 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
                 chunk = np.pad(chunk, (0, CHUNK_SAMPLES - chunk.size))
             yield chunk.copy()
 
+    def _stop_waiting(self, gen: int | None) -> bool:
+        """True once the turn waiting for a slot was interrupted or its session ended."""
+        stale = gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen)
+        return stale or self.stop_event.is_set()
+
     def process(self, tts_input: TTSIn) -> Iterator[TTSOut]:
         if isinstance(tts_input, EndOfResponse):
             yield AUDIO_RESPONSE_DONE
@@ -118,7 +126,10 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
         remainder = b""  # leftover bytes that don't fill a CHUNK
         first_audio = True
         total = 0
+        has_slot = False
         try:
+            self.limiter.acquire(lambda: self._stop_waiting(gen))
+            has_slot = True
             ws = WSClient(self.connect_url, {"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout)
             ws.recv()  # connected_success
             if DEBUG_MODE:
@@ -192,10 +203,14 @@ class MiniMaxTTSHandler(BaseHandler[TTSIn, TTSOut]):
                 logger.info(
                     "MiniMaxTTS: stream done — %d bytes (%.2fs audio)", total, (total / BYTES_PER_SAMPLE) / SAMPLE_RATE
                 )
+        except WaitCancelled:
+            return
         except Exception as exc:
             logger.error("MiniMaxTTS request failed: %s", exc)
             return
         finally:
+            if has_slot:
+                self.limiter.release()
             if ws is not None:
                 ws.close()
 

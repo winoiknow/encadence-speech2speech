@@ -198,6 +198,7 @@ The server must offer `/v1/audio/speech/stream`; plain `/v1/audio/speech` isn't 
 | `TTS_OPENAI_API_KEY` | `sk-unused` | Auth key |
 | `TTS_OPENAI_VOICE` | `default` | Voice name |
 | `TTS_OPENAI_MODEL` | `tts-1` | Model name sent in TTS requests |
+| `TTS_OPENAI_PATH` | `/v1/audio/speech/stream` | Set `/v1/audio/speech` for servers that only have OpenAI's own endpoint |
 
 **elevenlabs** (env-only; no CLI flags — set `TTS_SOURCE=elevenlabs` + keys):
 
@@ -326,6 +327,7 @@ expected client count plus headroom.
 | `S2S_MAX_SESSIONS` | `1` | Concurrent realtime sessions. `1` = exact single-session behavior. **Forced to 1** (with a warning) if any of STT/TTS/LLM is an in-process local model. |
 | `S2S_IDLE_TIMEOUT_S` | `0` | Reap a session this many seconds after its last inbound traffic. `0` (default) never reaps — correct for warm smart-speaker connections held open indefinitely. |
 | `S2S_THREAD_SUPERVISOR_S` | `2` | How often (s) the send loop checks its handler threads are alive; a crashed handler fails that session with a `server_error` instead of serving dead audio. `0` disables. |
+| `S2S_MODELS_FILE` | *(empty)* | Several models with a key per device, see [MODELS.md](MODELS.md). |
 | `STT_MAX_CONCURRENCY` | `0` | Cap concurrent in-flight STT requests across all sessions. `0` = no cap. |
 | `TTS_MAX_CONCURRENCY` | `0` | Same, for TTS. |
 | `LLM_MAX_CONCURRENCY` | `0` | Same, for the LLM. |

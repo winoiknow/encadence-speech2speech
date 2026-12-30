@@ -51,6 +51,7 @@ RUN pip install \
         "numpy>=1.26.0" \
         "openai==2.28.0" \
         "pydantic>=2.0" \
+        "pyyaml>=6.0" \
         "rich>=13.0" \
         "scipy>=1.10.0" \
         "transformers>=4.57.0" \

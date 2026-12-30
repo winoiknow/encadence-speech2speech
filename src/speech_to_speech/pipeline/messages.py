@@ -75,6 +75,7 @@ class Transcription(PipelineMessage):
 
     tag: Literal["transcription"] = "transcription"
     text: str
+    failed: bool = False  # the STT service didn't answer; text is empty
     language_code: Optional[str] = None
     speaker: Optional[SpeakerLabel] = None  # None when speaker-id is off (default)
     # Raw turn WAV carried forward ONLY when diarization is on (Phase 4), so the

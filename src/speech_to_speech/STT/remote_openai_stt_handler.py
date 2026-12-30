@@ -17,7 +17,7 @@ from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.debug import print_speech
 from speech_to_speech.pipeline.handler_types import STTIn, STTOut
 from speech_to_speech.pipeline.messages import Transcription
-from speech_to_speech.utils.concurrency import STT_LIMITER
+from speech_to_speech.utils.concurrency import STT_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,9 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
         speaker_timeout: float = 1.5,
         diarize_enabled: bool = False,  # SPEAKER_DIARIZE_ENABLED — carry audio forward
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
+        limiter: ConcurrencyLimiter | None = None,
     ) -> None:
+        self.limiter = limiter or STT_LIMITER
         self.model = model
         self.language = language
         self.endpoint = base_url.rstrip("/") + "/v1/audio/transcriptions"
@@ -125,18 +127,25 @@ class RemoteOpenAISTTHandler(BaseHandler[STTIn, STTOut]):
         try:
             # Cap concurrent in-flight STT requests across all sessions (no-op
             # unless STT_MAX_CONCURRENCY is set); the slot covers the blocking POST.
-            with STT_LIMITER.slot():
+            with self.limiter.slot(self.stop_event.is_set):
                 response = self._client.post(self.endpoint, headers=self.headers, files=files)
             response.raise_for_status()
             result = response.json()
-            pred_text = result.get("text", "").strip()
+            if not isinstance(result, dict):
+                raise ValueError("the answer is not a transcription")
+            pred_text = (result.get("text") or "").strip()
             language_code = result.get("language") or None
-        except httpx.HTTPError as exc:
+        except WaitCancelled:
+            return  # the session is ending
+        except (httpx.HTTPError, ServiceBusy, ValueError) as exc:
             logger.error("RemoteOpenAISTT request failed: %s", exc)
+            yield Transcription(text="", failed=True)
             return
 
         if not pred_text:
-            logger.debug("RemoteOpenAISTT: empty transcript, skipping")
+            # Pass it on: listening is paused until this turn gets a result.
+            logger.debug("RemoteOpenAISTT: empty transcript")
+            yield Transcription(text="", language_code=language_code)
             return
 
         # Join identify (already overlapped with transcribe → usually instant).
