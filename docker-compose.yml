@@ -20,11 +20,13 @@ services:
       # ── TTS source toggle: "openai-remote" (default), "elevenlabs" or "minimax" ──
       TTS_SOURCE: ${TTS_SOURCE:-openai-remote}
 
-      # ── TTS: openai-remote (OpenAI-compatible, /v1/audio/speech/stream) ──
+      # ── TTS: openai-remote (OpenAI-compatible) ──
       TTS_OPENAI_BASE_URL: ${TTS_OPENAI_BASE_URL:-http://host.docker.internal:8880}
       TTS_OPENAI_API_KEY: ${TTS_OPENAI_API_KEY:-sk-unused}
       TTS_OPENAI_VOICE: ${TTS_OPENAI_VOICE:-default}
       TTS_OPENAI_MODEL: ${TTS_OPENAI_MODEL:-tts-1}
+      # Empty = /v1/audio/speech/stream. For servers with only OpenAI's own endpoint: /v1/audio/speech
+      TTS_OPENAI_PATH: ${TTS_OPENAI_PATH:-}
 
       # ── TTS: elevenlabs (used when TTS_SOURCE=elevenlabs; read from env) ──
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
@@ -57,6 +59,10 @@ services:
 
       # ── Server authentication ──────────────────────────────────────────
       SERVER_API_KEY: ${SERVER_API_KEY:-}
+
+      # ── Several models with a key per device (docs/MODELS.md) ──────────
+      # Needs the volumes below. Empty = only the model configured here.
+      S2S_MODELS_FILE: ${S2S_MODELS_FILE:-}
 
       # ── Multi-session (remote profile only) ────────────────────────────
       # Concurrent realtime sessions. 1 = today's single-session behavior;
@@ -130,6 +136,8 @@ services:
       # flag from recognition — the corrective-event contract is inert until on.
       SPEAKER_DIARIZE_ENABLED: ${SPEAKER_DIARIZE_ENABLED:-0}
       SPEAKER_DIARIZE_TIMEOUT: ${SPEAKER_DIARIZE_TIMEOUT:-5.0}
+    # volumes:
+    #   - ./config:/config:ro
     command:
       - "--mode"
       - "realtime"

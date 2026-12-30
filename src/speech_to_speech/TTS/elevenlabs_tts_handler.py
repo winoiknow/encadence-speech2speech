@@ -18,6 +18,7 @@ from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
+from speech_to_speech.utils.concurrency import TTS_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,9 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         timeout: float = 60.0,
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         cancel_scope: CancelScope | None = None,
+        limiter: ConcurrencyLimiter | None = None,
     ) -> None:
+        self.limiter = limiter or TTS_LIMITER
         self.should_listen = should_listen
         self.cancel_scope = cancel_scope
         self.api_key = api_key
@@ -111,6 +114,11 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
             SAMPLE_RATE,
             ", µ-law" if self.is_ulaw else "",
         )
+
+    def _stop_waiting(self, gen: int | None) -> bool:
+        """True once the turn waiting for a slot was interrupted or its session ended."""
+        stale = gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen)
+        return stale or self.stop_event.is_set()
 
     def process(self, tts_input: TTSIn) -> Iterator[TTSOut]:
         if isinstance(tts_input, EndOfResponse):
@@ -141,12 +149,15 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
         chunker = PCMStreamChunker(self.src_rate, SAMPLE_RATE, CHUNK_SAMPLES)
 
         try:
-            with self._client.stream(
-                "POST",
-                self.stream_endpoint,
-                headers=self.headers,
-                json=payload,
-            ) as response:
+            with (
+                self.limiter.slot(lambda: self._stop_waiting(gen)),
+                self._client.stream(
+                    "POST",
+                    self.stream_endpoint,
+                    headers=self.headers,
+                    json=payload,
+                ) as response,
+            ):
                 response.raise_for_status()
                 if DEBUG_MODE:
                     logger.info("ElevenLabsTTS: stream opened (gen=%s, format=%s)", gen, self.output_format)
@@ -187,6 +198,8 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
                         chunker.samples_out / SAMPLE_RATE,
                     )
 
+        except WaitCancelled:
+            return
         except httpx.HTTPStatusError as exc:
             # Surface ElevenLabs' JSON error body (quota/voice/format issues) at ERROR.
             detail = ""
@@ -195,7 +208,7 @@ class ElevenLabsTTSHandler(BaseHandler[TTSIn, TTSOut]):
             except Exception:
                 pass
             logger.error("ElevenLabsTTS request failed: %s %s", exc, detail)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ServiceBusy) as exc:
             # Audio already yielded stays queued; only the rest of the clip is lost.
             logger.error("ElevenLabsTTS request failed after %d bytes: %s", raw_total, exc)
 

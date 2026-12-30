@@ -9,6 +9,7 @@ from openai.types.realtime import (
     ConversationItemCreateEvent,
     ConversationItemInputAudioTranscriptionCompletedEvent,
     ConversationItemInputAudioTranscriptionDeltaEvent,
+    ConversationItemInputAudioTranscriptionFailedEvent,
 )
 from openai.types.realtime.conversation_item import (
     RealtimeConversationItemAssistantMessage,
@@ -20,6 +21,7 @@ from openai.types.realtime.conversation_item import (
 from openai.types.realtime.conversation_item_input_audio_transcription_completed_event import (
     UsageTranscriptTextUsageDuration,
 )
+from openai.types.realtime.conversation_item_input_audio_transcription_failed_event import Error as TranscriptionError
 
 from speech_to_speech.api.openai_realtime.handlers.base import RealtimeBaseHandler
 from speech_to_speech.LLM.chat import ChatItemError
@@ -110,6 +112,15 @@ class ConversationHandler(RealtimeBaseHandler):
                 delta=event.delta,
             )
         ]
+
+    def transcription_failed(self, conn_id: str) -> ServerEvent:
+        return ConversationItemInputAudioTranscriptionFailedEvent(
+            type="conversation.item.input_audio_transcription.failed",
+            event_id=self._next_event_id(),
+            content_index=0,
+            item_id=self._service.response._current_item_id(conn_id),
+            error=TranscriptionError(type="server_error", message="Speech-to-text is not available"),
+        )
 
     def on_transcription_completed(self, conn_id: str, event: TranscriptionCompletedEvent) -> list[ServerEvent]:
         """Handle transcription_completed: accumulate duration and emit completed event."""

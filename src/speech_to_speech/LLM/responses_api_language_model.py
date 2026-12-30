@@ -46,7 +46,7 @@ from speech_to_speech.pipeline.messages import (
     LLMResponseChunk,
     TokenUsage,
 )
-from speech_to_speech.utils.concurrency import LLM_LIMITER
+from speech_to_speech.utils.concurrency import LLM_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
 from speech_to_speech.utils.utils import _generate_id
 
 logger = logging.getLogger(__name__)
@@ -108,6 +108,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
     """
 
     backend_hermes = False
+    limiter = LLM_LIMITER
 
     def setup(
         self,
@@ -128,8 +129,13 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         stream_batch_sentences: int = 3,
         enable_lang_prompt: bool = False,
         compact_history: bool = False,
+        backend_hermes: bool | None = None,  # None: BACKEND_HERMES decides
+        limiter: ConcurrencyLimiter | None = None,
+        warm_up: bool = True,
         **_kwargs: Any,
     ) -> None:
+        if limiter is not None:
+            self.limiter = limiter
         self.cancel_scope = cancel_scope
         self.model_name = model_name
         self.stream = stream
@@ -151,7 +157,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
             and base_url != "https://api.openai.com/v1"  # Only for other than OpenAI Official Server
             else None
         )
-        self.backend_hermes = _backend_is_hermes()
+        self.backend_hermes = _backend_is_hermes() if backend_hermes is None else backend_hermes
         logger.info(
             "LLM history: %s",
             "kept by Hermes (one chat per call)" if self.backend_hermes else "sent in full every turn",
@@ -162,7 +168,8 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
             if compact_history and not self.backend_hermes
             else None
         )
-        self.warmup()
+        if warm_up:
+            self.warmup()
 
     def warmup(self) -> None:
         global _warmed
@@ -263,6 +270,11 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         )
         return stream, items
 
+    def _stop_waiting(self, gen: int | None) -> bool:
+        """True once the turn waiting for a slot was interrupted or its session ended."""
+        stale = gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen)
+        return stale or self.stop_event.is_set()
+
     def _generate(
         self,
         active_chat: Chat,
@@ -279,11 +291,23 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         clean_text = ""
         input_tokens = 0
         output_tokens = 0
-        # Cap concurrent in-flight LLM turns across all sessions (no-op unless
-        # LLM_MAX_CONCURRENCY is set). Acquired before the create and released in
-        # the finally below, so the slot is held across the whole streaming
-        # generation — that is where the inference cost lives.
-        LLM_LIMITER.acquire()
+        # Cap concurrent in-flight LLM turns (no-op unless a limit is set). Acquired
+        # before the create and released in the finally below, so the slot is held
+        # across the whole streaming generation — that is where the inference cost lives.
+        try:
+            self.limiter.acquire(lambda: self._stop_waiting(gen))
+        except WaitCancelled:
+            yield EndOfResponse()
+            return
+        except ServiceBusy as exc:
+            logger.error("LLM request not sent: %s", exc)
+            yield LLMResponseChunk(
+                text="Sorry, I'm busy with other requests. Please try again in a moment.",
+                runtime_config=runtime_config,
+                response=response,
+            )
+            yield EndOfResponse()
+            return
         try:
             if self.backend_hermes:
                 api_response, sent_items = self._create_hermes_stream(active_chat)
@@ -468,7 +492,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                     response=response,
                 )
         finally:
-            LLM_LIMITER.release()
+            self.limiter.release()
             if api_response is not None and hasattr(api_response, "close"):
                 try:
                     api_response.close()

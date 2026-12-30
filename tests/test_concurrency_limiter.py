@@ -3,7 +3,9 @@
 import threading
 import time
 
-from speech_to_speech.utils.concurrency import ConcurrencyLimiter
+import pytest
+
+from speech_to_speech.utils.concurrency import ConcurrencyLimiter, ServiceBusy, WaitCancelled
 
 
 def test_unlimited_is_noop():
@@ -73,3 +75,17 @@ def test_blocked_acquirer_proceeds_after_release():
 def test_over_release_does_not_raise():
     lim = ConcurrencyLimiter("X", 1)
     lim.release()  # release without acquire — must be swallowed, not raise
+
+
+def test_waiting_ends_after_the_set_time():
+    lim = ConcurrencyLimiter("X", 1, wait_s=0.1)
+    lim.acquire()
+    with pytest.raises(ServiceBusy):
+        lim.acquire()
+
+
+def test_an_interrupted_turn_stops_waiting():
+    lim = ConcurrencyLimiter("X", 1, wait_s=60)
+    lim.acquire()
+    with pytest.raises(WaitCancelled):
+        lim.acquire(lambda: True)

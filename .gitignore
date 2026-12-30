@@ -229,3 +229,7 @@ dmypy.json
 cover/
 .tox/
 uv.lock
+
+# Models file: holds keys
+/config/
+models.yaml

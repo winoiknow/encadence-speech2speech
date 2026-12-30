@@ -17,7 +17,7 @@ from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.TTS.pcm_stream import PCMStreamChunker
-from speech_to_speech.utils.concurrency import TTS_LIMITER
+from speech_to_speech.utils.concurrency import TTS_LIMITER, ConcurrencyLimiter, ServiceBusy, WaitCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +26,17 @@ BYTES_PER_SAMPLE = 2  # int16
 CHUNK_SAMPLES = 320  # 20 ms @ 16 kHz — small chunks keep outbound pacing smooth
 CHUNK_BYTES = CHUNK_SAMPLES * BYTES_PER_SAMPLE
 
+STREAM_PATH = "/v1/audio/speech/stream"
+STANDARD_RATE = 24000  # what OpenAI's own endpoint returns for "pcm"
+
 
 class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
     """
-    Streams int16 mono PCM from a remote OpenAI-compatible TTS endpoint
-    (POST /v1/audio/speech/stream). The endpoint's
-    output rate is taken from its ``X-Sample-Rate`` response header (falling back
-    to ``source_sample_rate``) and resampled to the 16 kHz pipeline rate only if
-    they differ; assuming the wrong rate would turn the audio into noise.
+    Streams int16 mono PCM from a remote OpenAI-compatible TTS endpoint: POST ``path``,
+    either /v1/audio/speech/stream or OpenAI's own /v1/audio/speech, which is asked for
+    raw ``pcm``. The output rate is taken from the ``X-Sample-Rate`` response header
+    (falling back to ``source_sample_rate``) and resampled to the 16 kHz pipeline rate
+    only if they differ; assuming the wrong rate would turn the audio into noise.
 
     Audio is yielded as it arrives, so playback starts on the first bytes rather
     than when the whole clip has been synthesised.
@@ -50,18 +53,22 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         voice: str = "default",
         model: str = "tts-1",
         timeout: float = 60.0,
-        source_sample_rate: int = 16000,
+        source_sample_rate: int | None = None,  # None: 24000 on the standard path, else 16000
         speed: float = 1.0,
         gen_kwargs: dict | None = None,  # accepted for pipeline compatibility, unused
         cancel_scope: CancelScope | None = None,
+        path: str = STREAM_PATH,
+        limiter: ConcurrencyLimiter | None = None,
     ) -> None:
+        self.limiter = limiter or TTS_LIMITER
+        self.standard = path.rstrip("/").endswith("/speech")
         self.should_listen = should_listen
         self.cancel_scope = cancel_scope
         self.voice = voice
         self.model = model
-        self.source_sample_rate = source_sample_rate
+        self.source_sample_rate = source_sample_rate or (STANDARD_RATE if self.standard else SAMPLE_RATE)
         self.speed = speed
-        self.stream_endpoint = base_url.rstrip("/") + "/v1/audio/speech/stream"
+        self.stream_endpoint = base_url.rstrip("/") + "/" + path.strip("/")
         self.headers = {"Authorization": f"Bearer {api_key}"}
         self.timeout = timeout
         self._client = httpx.Client(timeout=self.timeout)
@@ -73,6 +80,11 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
             self.source_sample_rate,
             SAMPLE_RATE,
         )
+
+    def _stop_waiting(self, gen: int | None) -> bool:
+        """True once the turn waiting for a slot was interrupted or its session ended."""
+        stale = gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen)
+        return stale or self.stop_event.is_set()
 
     def process(self, tts_input: TTSIn) -> Iterator[TTSOut]:
         if isinstance(tts_input, EndOfResponse):
@@ -89,7 +101,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
         print_speech("ASSISTANT", text)
         logger.debug("RemoteOpenAITTS: synthesising %d chars", len(text))
 
-        payload = {
+        payload: dict[str, object] = {
             "model": self.model,
             "input": text,
             "voice": self.voice,
@@ -97,6 +109,8 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
             # (a sub-1.0 value there produced slow, stretched, low-pitched audio).
             "speed": self.speed,
         }
+        if self.standard:
+            payload["response_format"] = "pcm"  # the default there is mp3
         pipeline_start = perf_counter()
         first_chunk = True
         raw_total = 0  # total bytes read off the socket
@@ -107,7 +121,7 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
             # unless TTS_MAX_CONCURRENCY is set); the slot is held for the whole
             # stream, since the synthesis cost spans the streaming response.
             with (
-                TTS_LIMITER.slot(),
+                self.limiter.slot(lambda: self._stop_waiting(gen)),
                 self._client.stream(
                     "POST",
                     self.stream_endpoint,
@@ -181,7 +195,9 @@ class RemoteOpenAITTSHandler(BaseHandler[TTSIn, TTSOut]):
                         chunker.samples_out / SAMPLE_RATE,
                     )
 
-        except httpx.HTTPError as exc:
+        except WaitCancelled:
+            return
+        except (httpx.HTTPError, ServiceBusy) as exc:
             # Audio already yielded stays queued; only the rest of the clip is lost.
             logger.error("RemoteOpenAITTS request failed after %d bytes: %s", raw_total, exc)
 

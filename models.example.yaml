@@ -1,0 +1,57 @@
+# Several models on one server. Copy to config/models.yaml and set
+# S2S_MODELS_FILE=/config/models.yaml. Explained in docs/MODELS.md.
+
+# One entry per service.
+connections:
+  whisper:
+    type: openai-stt
+    url: http://192.168.1.10:8000
+    api_key: sk-unused
+    model: Systran/faster-whisper-large-v3
+    language: en
+
+  hermes-anna:
+    type: hermes
+    url: http://192.168.1.10:8642/p/anna/v1
+    api_key: replace-me
+
+  hermes-home:
+    type: hermes
+    url: http://192.168.1.10:8642/p/home/v1
+    api_key: replace-me
+
+  cloud-voice:
+    type: minimax
+    api_key: replace-me
+
+  local-voice:
+    type: openai-tts
+    url: http://192.168.1.10:8008
+    api_key: sk-unused
+    max_concurrent: 4   # at most 4 requests at once, others wait
+    max_wait_s: 10      # and give up after this long
+
+# What devices choose from. The name is what a device sends as its model.
+models:
+  anna:
+    llm: hermes-anna
+    stt: whisper
+    tts: cloud-voice
+    voice: English_expressive_narrator
+    speakers: [Anna]    # whose names the LLM may be told
+
+  home:
+    llm: hermes-home
+    stt: whisper
+    tts: local-voice
+    voice: alloy
+    speakers: all
+
+# One key per device. Make each with: openssl rand -hex 32
+keys:
+  - name: Anna's phone
+    key: replace-with-a-long-random-key-1
+    models: [anna, home]
+  - name: Kitchen speaker
+    key: replace-with-a-long-random-key-2
+    models: [home]

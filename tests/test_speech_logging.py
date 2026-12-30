@@ -28,6 +28,7 @@ def _run_turn():
         return httpx.Response(503)
 
     stt = object.__new__(RemoteOpenAISTTHandler)
+    stt.stop_event = Event()
     stt.setup()
     stt._client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"text": WORDS})))
     heard = list(stt.process(VADAudio(audio=np.zeros(1600, dtype=np.float32), mode="final")))
@@ -44,6 +45,7 @@ def _run_turn():
 
     for handler_class in (RemoteOpenAITTSHandler, ElevenLabsTTSHandler, MiniMaxTTSHandler):
         tts = object.__new__(handler_class)
+        tts.stop_event = Event()
         kwargs = {"ws_url": "ws://127.0.0.1:9"} if handler_class is MiniMaxTTSHandler else {}
         tts.setup(Event(), **kwargs)
         if hasattr(tts, "_client"):

@@ -37,6 +37,7 @@ from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, PIPELINE_END
 from speech_to_speech.utils.utils import _generate_id
 
 if TYPE_CHECKING:
+    from speech_to_speech.model_catalog import DeviceKey, ModelCatalog
     from speech_to_speech.pipeline.session_pipeline import HandlerFactory, SessionPipeline
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,7 @@ def create_app(
     stop_event: ThreadingEvent,
     server_api_key: Optional[str] = None,
     max_sessions: int = 1,
+    catalog: "ModelCatalog | None" = None,
 ) -> FastAPI:
     """Build the realtime FastAPI app.
 
@@ -143,6 +145,9 @@ def create_app(
     pass a lightweight stub. Up to ``max_sessions`` connections are accepted
     concurrently; each is fully isolated (its own queues/events/cancel scope/AEC/
     send loop), so they share nothing mutable beyond the read-only service config.
+
+    With a ``catalog`` (the models file), a device key picks one of its models by the
+    name in ``?model=``. ``server_api_key`` keeps getting the environment's model.
     """
 
     def _flush_queue(q: Queue[QItem], *, preserve: Callable[[QItem], bool] | None = None) -> None:
@@ -258,12 +263,15 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
 
-    def _authorized(auth_header: str) -> bool:
-        """True if the header carries SERVER_API_KEY, or if no key is configured."""
-        if not server_api_key:
-            return True
+    def _bearer(auth_header: str) -> str:
         scheme, _, token = auth_header.partition(" ")
-        return scheme.lower() == "bearer" and hmac.compare_digest(token.encode(), server_api_key.encode())
+        return token.strip() if scheme.lower() == "bearer" else ""
+
+    def _authorized(auth_header: str) -> bool:
+        """True if the header carries SERVER_API_KEY, or if no key is configured at all."""
+        if not server_api_key:
+            return catalog is None
+        return hmac.compare_digest(_bearer(auth_header).encode(), server_api_key.encode())
 
     async def require_key(request: Request) -> None:
         if not _authorized(request.headers.get("authorization", "")):
@@ -273,12 +281,24 @@ def create_app(
     async def realtime_endpoint(ws: WebSocket) -> None:
         await ws.accept()
 
-        if not _authorized(ws.headers.get("authorization", "")):
-            logger.warning("Rejected connection: invalid or missing Bearer token")
-            await ws.close(code=4001, reason="Unauthorized")
-            return
+        auth_header = ws.headers.get("authorization", "")
+        device: "DeviceKey | None" = None
+        model_name: str | None = None
+        if not _authorized(auth_header):
+            device = catalog.authenticate(_bearer(auth_header)) if catalog is not None else None
+            if device is None:
+                logger.warning("Rejected connection: invalid or missing Bearer token")
+                await ws.close(code=4001, reason="Unauthorized")
+                return
+            model_name = device.choose(ws.query_params.get("model"))
+            if model_name is None:
+                # The same answer whether the model doesn't exist or isn't for this key.
+                logger.warning("Rejected connection: %s asked for a model it can't use", device.name)
+                await _send_event(ws, service.make_error("This key can't use that model.", "model_not_found"))
+                await ws.close(code=4004, reason="Model not available")
+                return
 
-        session_id = service.register()
+        session_id = service.register(device.name if device else None, model_name)
 
         # Capacity guard: accept up to max_sessions concurrent connections. Count
         # registered connections — a synchronous reservation done by register()
@@ -312,7 +332,8 @@ def create_app(
             # this socket's keepalive is answered). Instrumented: warm-connection
             # clients depend on a low connect cost.
             build_start = time.perf_counter()
-            pipeline = await asyncio.to_thread(session_factory.build_session_pipeline, session_id)
+            build_args = (session_id,) if model_name is None else (session_id, model_name)
+            pipeline = await asyncio.to_thread(session_factory.build_session_pipeline, *build_args)
             pipeline.start()
             build_ms = (time.perf_counter() - build_start) * 1000
             logger.info("Session %s pipeline built + started in %.0f ms", session_id, build_ms)
@@ -321,7 +342,11 @@ def create_app(
             app.state.sessions[session_id] = pipeline
             app.state.websockets[session_id] = ws
             pipeline.echo_canceller.reset()  # fresh far-end buffer for a new call
-            logger.info(f"Client connected (session {session_id})")
+            logger.info(
+                "Client connected (session %s%s)",
+                session_id,
+                f", device {device.name}, model {model_name}" if device else "",
+            )
 
             # Per-session send loop: drains this pipeline's output queues to this ws.
             pipeline.send_task = asyncio.create_task(_session_send_loop(session_id, pipeline, ws))
