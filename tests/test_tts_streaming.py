@@ -11,6 +11,7 @@ import pytest
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.messages import TTSInput
 from speech_to_speech.TTS.elevenlabs_tts_handler import ElevenLabsTTSHandler, _ulaw_to_pcm16
+from speech_to_speech.TTS.minimax_tts_handler import MiniMaxTTSHandler
 from speech_to_speech.TTS.remote_openai_tts_handler import RemoteOpenAITTSHandler
 
 TEXT = TTSInput(text="Hello there.", language_code="en")
@@ -51,6 +52,27 @@ def test_first_chunk_arrives_before_the_stream_ends(handler_cls):
         rest = list(out)
     assert reads == [0, 1, 2, 3, 4]
     assert len(rest) == 49  # 5 x 200 ms in 20 ms chunks, minus the first
+
+
+def test_sentences_of_an_interrupted_reply_are_skipped(handler_cls):
+    h = _handler(handler_cls)
+    h.cancel_scope = CancelScope()
+    old = TTSInput(text="Old.", gen=h.cancel_scope.generation)
+    h.cancel_scope.cancel()
+    with patch.object(h._client, "stream", side_effect=lambda *a, **k: _stream(iter([PCM.tobytes()]))) as stream:
+        assert list(h.process(old)) == []
+        stream.assert_not_called()
+        assert list(h.process(TTSInput(text="New.", gen=h.cancel_scope.generation)))
+
+
+def test_minimax_skips_sentences_of_an_interrupted_reply():
+    h = _handler(MiniMaxTTSHandler)
+    h.cancel_scope = CancelScope()
+    old = TTSInput(text="Old.", gen=h.cancel_scope.generation)
+    h.cancel_scope.cancel()
+    with patch.object(h.limiter, "acquire") as acquire:
+        assert list(h.process(old)) == []
+    acquire.assert_not_called()
 
 
 def test_odd_sized_reads_reassemble_exactly(handler_cls):

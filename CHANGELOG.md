@@ -22,6 +22,9 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 - **A session stopped hearing anything after speech-to-text failed or found no words**, until the
   client reconnected. It now keeps listening, and after a failure it asks the user to repeat.
+- **After interrupting a long reply, the next one could start many seconds late.** The rest of the old
+  reply was still turned into speech and thrown away first. With MiniMax and ElevenLabs that also
+  used up credit.
 - With `*_MAX_CONCURRENCY` set, a turn could wait forever for a free slot. It now gives up after
   10 seconds, or at once when interrupted.
 - `TTS_MAX_CONCURRENCY` had no effect with MiniMax and ElevenLabs.

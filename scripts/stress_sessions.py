@@ -108,6 +108,7 @@ class Timing:
     tts: float = 0.1
     jitter: float = 0.0  # each wait is stretched by up to this factor
     clip: float = 0.6  # seconds of sound per sentence
+    sentences: int = 2  # per reply
 
 
 class StandIns(ThreadingHTTPServer):
@@ -205,7 +206,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        for sentence in (f"First, {words}. ", f"Second, {words}. "):
+        for sentence in [f"First, {words}. ", *[f"Next, {words}. "] * (srv.timing.sentences - 1)]:
             if hermes:
                 event: dict = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m"}
                 event["choices"] = [{"index": 0, "delta": {"content": sentence}, "finish_reason": None}]

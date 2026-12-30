@@ -545,9 +545,12 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         # end (IPC and lifecycle cost).
         gen = self.cancel_scope.generation if self.cancel_scope else None
 
-        yield from self._generate(
+        for out in self._generate(
             active_chat, original_chat, language_code, gen, runtime_config, response, optional_kwargs
-        )
+        ):
+            if isinstance(out, LLMResponseChunk):
+                out.gen = gen  # lets the TTS skip what is still queued after an interruption
+            yield out
 
     def on_session_end(self) -> None:
         logger.debug("OpenAI API language model session state reset")
