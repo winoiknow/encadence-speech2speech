@@ -13,7 +13,7 @@ a models file, everything works as before with the one model from `.env`.
    ```
 
 2. Fill in your services, models and keys. Make each key with `openssl rand -hex 32`.
-3. In `docker-compose.yml`, uncomment the two `volumes:` lines of `s2s-remote`.
+3. In `docker-compose.yml`, uncomment the `./config` line under `volumes:` of `s2s-remote`.
 4. In `.env`, set `S2S_MODELS_FILE=/config/models.yaml`, and `S2S_MAX_SESSIONS` to at least the
    number of devices that stay connected. A speaker that keeps a connection ready counts all day.
 5. Restart: `docker compose up -d`. The log shows `Models file /config/models.yaml: …`.
@@ -21,6 +21,8 @@ a models file, everything works as before with the one model from `.env`.
 
 The file is read at start, so restart after a change. If anything in it is wrong, s2s doesn't
 start, and the log says where the mistake is. Keys are never shown.
+
+To change models and keys without a restart, see [MANAGEMENT.md](MANAGEMENT.md).
 
 ## Connections
 

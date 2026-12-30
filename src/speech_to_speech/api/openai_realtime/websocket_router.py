@@ -37,7 +37,7 @@ from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, PIPELINE_END
 from speech_to_speech.utils.utils import _generate_id
 
 if TYPE_CHECKING:
-    from speech_to_speech.model_catalog import DeviceKey, ModelCatalog
+    from speech_to_speech.model_catalog import CatalogSource, DeviceKey
     from speech_to_speech.pipeline.session_pipeline import HandlerFactory, SessionPipeline
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,10 @@ HEARTBEAT_S = float(os.getenv("S2S_HEARTBEAT_S", "5"))
 # default) never reaps — warm connections (smart speakers) hold idle sessions
 # indefinitely. Deployments that want to reclaim abandoned sessions set a value.
 S2S_IDLE_TIMEOUT_S = float(os.getenv("S2S_IDLE_TIMEOUT_S", "0"))
+# With the models in a database: how often open sessions are compared with it, and how long
+# nobody must have spoken before one with old settings is ended.
+CATALOG_CHECK_S = 0.5
+QUIET_BEFORE_CHANGE_S = 30.0
 # How often the send loop checks that this session's handler threads are still
 # alive (dead-thread supervisor). A crashed handler fails the session fast with a
 # server_error rather than serving a live socket from a half-dead pipeline. 0
@@ -134,7 +138,7 @@ def create_app(
     stop_event: ThreadingEvent,
     server_api_key: Optional[str] = None,
     max_sessions: int = 1,
-    catalog: "ModelCatalog | None" = None,
+    catalog: "CatalogSource | None" = None,
 ) -> FastAPI:
     """Build the realtime FastAPI app.
 
@@ -146,7 +150,7 @@ def create_app(
     concurrently; each is fully isolated (its own queues/events/cancel scope/AEC/
     send loop), so they share nothing mutable beyond the read-only service config.
 
-    With a ``catalog`` (the models file), a device key picks one of its models by the
+    With a ``catalog`` (the models file or database), a device key picks one of its models by the
     name in ``?model=``. ``server_api_key`` keeps getting the environment's model.
     """
 
@@ -213,6 +217,35 @@ def create_app(
                 except Exception:
                     pass
 
+    async def _end_outdated_sessions() -> None:
+        """End sessions the console wants gone, and those whose key or model changed: at once
+        if the key may no longer be used, otherwise when nobody has spoken for a while."""
+        assert catalog is not None
+        while not stop_event.is_set():
+            await asyncio.sleep(CATALOG_CHECK_S)
+            try:
+                models = await asyncio.to_thread(catalog.snapshot)
+                for sid in service.connection_ids:
+                    ws, uses = app.state.websockets.get(sid), service._state(sid).uses
+                    if ws is None:
+                        continue  # still being built
+                    standing = models.standing(uses) if uses is not None else "current"
+                    if sid in service.end_requests:
+                        code, reason = 1000, "Ended by an admin"
+                    elif standing == "revoked":
+                        code, reason = 4001, "Unauthorized"
+                    elif standing == "changed" and service.quiet_for(sid) >= QUIET_BEFORE_CHANGE_S:
+                        code, reason = 1012, "Settings changed"
+                    else:
+                        continue
+                    logger.info("Ending session %s: %s", sid, reason)
+                    try:
+                        await ws.close(code=code, reason=reason)
+                    except Exception:
+                        pass
+            except Exception:
+                logger.exception("Checking for changed models failed; will retry")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # session_id → SessionPipeline / WebSocket. Each session is independent;
@@ -221,7 +254,10 @@ def create_app(
         app.state.sessions = {}
         app.state.websockets = {}
         reaper_task = asyncio.create_task(_idle_reaper()) if S2S_IDLE_TIMEOUT_S > 0 else None
+        watch_task = asyncio.create_task(_end_outdated_sessions()) if catalog is not None and catalog.live else None
         yield
+        if watch_task is not None:
+            watch_task.cancel()
         # Server shutdown: stop the reaper, then stop each session's send task,
         # close its socket, and tear down its pipeline threads. Shutdowns run in
         # parallel daemon workers (joined with a bound) so one slow teardown can't
@@ -284,8 +320,10 @@ def create_app(
         auth_header = ws.headers.get("authorization", "")
         device: "DeviceKey | None" = None
         model_name: str | None = None
+        models = catalog.snapshot() if catalog is not None else None
+        uses = None
         if not _authorized(auth_header):
-            device = catalog.authenticate(_bearer(auth_header)) if catalog is not None else None
+            device = models.authenticate(_bearer(auth_header)) if models is not None else None
             if device is None:
                 logger.warning("Rejected connection: invalid or missing Bearer token")
                 await ws.close(code=4001, reason="Unauthorized")
@@ -298,7 +336,10 @@ def create_app(
                 await ws.close(code=4004, reason="Model not available")
                 return
 
-        session_id = service.register(device.name if device else None, model_name)
+            assert models is not None
+            uses = models.uses(device, model_name)
+
+        session_id = service.register(device.name if device else None, model_name, uses)
 
         # Capacity guard: accept up to max_sessions concurrent connections. Count
         # registered connections — a synchronous reservation done by register()
@@ -332,7 +373,11 @@ def create_app(
             # this socket's keepalive is answered). Instrumented: warm-connection
             # clients depend on a low connect cost.
             build_start = time.perf_counter()
-            build_args = (session_id,) if model_name is None else (session_id, model_name)
+            build_args: tuple[Any, ...] = (session_id,) if model_name is None else (session_id, model_name)
+            if uses is not None:
+                build_args += (models,)
+                assert catalog is not None
+                await asyncio.to_thread(catalog.key_used, uses.key_id)
             pipeline = await asyncio.to_thread(session_factory.build_session_pipeline, *build_args)
             pipeline.start()
             build_ms = (time.perf_counter() - build_start) * 1000

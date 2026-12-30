@@ -49,7 +49,8 @@ from speech_to_speech.utils.utils import short_sid
 from speech_to_speech.VAD.vad_handler import VADHandler
 
 if TYPE_CHECKING:
-    from speech_to_speech.model_catalog import ModelCatalog
+    from speech_to_speech.management.api import Management
+    from speech_to_speech.model_catalog import CatalogSource, ModelCatalog
 
 logger = logging.getLogger(__name__)
 
@@ -186,9 +187,12 @@ class HandlerFactory:
     callable per-session is plumbing, not logic.
     """
 
-    def __init__(self, args: ParsedArguments, catalog: ModelCatalog | None = None) -> None:
+    def __init__(
+        self, args: ParsedArguments, catalog: CatalogSource | None = None, management: Management | None = None
+    ) -> None:
         self.args = args
-        self.catalog = catalog  # models file; None = only the model from the environment
+        self.catalog = catalog  # models file or database; None = only the model from the environment
+        self.management = management
 
         # Pre-warmed Silero VAD template (loaded once at startup by prewarm_vad();
         # each session gets an independent copy.deepcopy of it). None until warmed
@@ -299,7 +303,7 @@ class HandlerFactory:
 
     def _warm_model(self, name: str) -> None:
         assert self.catalog is not None
-        args = self.catalog.apply(name, self.args)
+        args = self.catalog.snapshot().apply(name, self.args)
         try:
             t0 = time.perf_counter()
             handler: Any = get_llm_handler(
@@ -319,10 +323,12 @@ class HandlerFactory:
         that is down delays neither the start nor the other models."""
         if self.catalog is None:
             return
-        for name in self.catalog.one_model_per_llm():
+        for name in self.catalog.snapshot().one_model_per_llm():
             Thread(target=self._warm_model, args=(name,), name=f"warm-{name}", daemon=True).start()
 
-    def build_session_pipeline(self, session_id: str, model_name: str | None = None) -> SessionPipeline:
+    def build_session_pipeline(
+        self, session_id: str, model_name: str | None = None, models: ModelCatalog | None = None
+    ) -> SessionPipeline:
         """Build one realtime session's pipeline: fresh queues/events/cancel
         scope/echo-canceller + the six core handlers, with **no** comms handler
         (the server is shared infra, built once by :meth:`build_realtime_server`).
@@ -332,15 +338,17 @@ class HandlerFactory:
         ``cancel_scope`` and ``text_output`` queue are passed through them, and on
         shared objects a parallel build would hand them to the wrong session.
 
-        ``model_name`` picks a model from the models file; None uses the environment.
+        ``model_name`` picks a model; None uses the environment. ``models`` is the state in
+        which the key was checked, so that a change in between can't hand out another model.
         """
         speaker_client = self.speaker_client
         if model_name is None:
             args = ParsedArguments(**{f.name: copy.copy(getattr(self.args, f.name)) for f in fields(self.args)})
         else:
             assert self.catalog is not None
-            args = self.catalog.apply(model_name, self.args)
-            speaker_client = self.catalog.limit_speakers(model_name, speaker_client)
+            models = models or self.catalog.snapshot()
+            args = models.apply(model_name, self.args)
+            speaker_client = models.limit_speakers(model_name, speaker_client)
         module_kwargs = args.module_kwargs
         speaker_args = self.speaker_args
 
@@ -524,4 +532,5 @@ class HandlerFactory:
             speaker_diarize_enabled=self.speaker_args.speaker_diarize_enabled,
             max_sessions=max_sessions,
             catalog=self.catalog,
+            management=self.management,
         )

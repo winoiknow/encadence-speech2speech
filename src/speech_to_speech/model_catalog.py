@@ -14,12 +14,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, Union
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, Protocol, Union
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError
@@ -37,6 +39,14 @@ MIN_KEY_LENGTH = 24
 
 class ModelsFileError(Exception):
     """The models file can't be used. The message never contains a key."""
+
+
+class Problem(ValueError):
+    """A connection or model that can't work. ``field`` says which setting is wrong."""
+
+    def __init__(self, field: str | None, message: str) -> None:
+        super().__init__(message)
+        self.field, self.message = field, message
 
 
 # ── File format ──────────────────────────────────────────────────────
@@ -134,6 +144,7 @@ class DeviceKey:
     name: str
     models: tuple[str, ...]
     key_hash: bytes
+    id: str = ""  # only from the database
 
     def choose(self, requested: str | None) -> str | None:
         """The model to use: the requested one if allowed, the first if none was named."""
@@ -142,21 +153,88 @@ class DeviceKey:
         return requested if requested in self.models else None
 
 
-def _hash(token: str) -> bytes:
+@dataclass(frozen=True)
+class Uses:
+    """What an open connection was started with, to notice when that changes."""
+
+    key_id: str
+    key_hash: bytes
+    model_id: str
+    settings: str
+
+
+class CatalogSource(Protocol):
+    """Where the models come from: the file, or the database, where they can change."""
+
+    live: bool
+
+    def snapshot(self) -> ModelCatalog: ...
+
+    def key_used(self, key_id: str) -> None: ...
+
+
+def hash_key(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
 class ModelCatalog:
-    """The models file, checked and ready to use. Read-only, shared by every session."""
+    """Models that were checked and are ready to use. Never changes, and is shared by every
+    session. The database makes a new one after each change (management/store.py)."""
 
-    def __init__(self, spec: ModelsFile) -> None:
-        self._connections = spec.connections
-        self._models = spec.models
-        self._keys = [DeviceKey(k.name, tuple(k.models), _hash(k.key.get_secret_value())) for k in spec.keys]
+    live = False
+
+    def __init__(
+        self,
+        connections: Mapping[str, _Connection],
+        models: Mapping[str, Model],
+        keys: Iterable[DeviceKey],
+        *,
+        ids: Mapping[str, str] | None = None,
+        limiters: Mapping[str, ConcurrencyLimiter] | None = None,
+    ) -> None:
+        """``ids`` has the lasting ID of each model name. ``limiters`` are ones to keep using."""
+        self._connections = connections
+        self._models = models
+        self._keys = list(keys)
+        self._ids = ids or {}
         # One limiter per connection, shared by every model and session that uses it.
         self._limiters = {
-            name: ConcurrencyLimiter(name, c.max_concurrent, c.max_wait_s) for name, c in spec.connections.items()
+            name: (limiters or {}).get(name) or ConcurrencyLimiter(name, c.max_concurrent, c.max_wait_s)
+            for name, c in connections.items()
         }
+
+    @classmethod
+    def from_file(cls, spec: ModelsFile) -> ModelCatalog:
+        keys = [DeviceKey(k.name, tuple(k.models), hash_key(k.key.get_secret_value())) for k in spec.keys]
+        return cls(spec.connections, spec.models, keys)
+
+    def snapshot(self) -> ModelCatalog:
+        return self
+
+    def key_used(self, key_id: str) -> None:
+        """Only the database keeps track of that."""
+
+    def _settings(self, model_name: str) -> str:
+        """A fingerprint of everything a session on this model depends on. Names don't count."""
+        model = self._models[model_name]
+        parts: list[Any] = [model.model_dump(exclude={"llm", "stt", "tts"})]
+        for name in (model.llm, model.stt, model.tts):
+            connection = self._connections[name]
+            parts.append({**connection.model_dump(), "api_key": connection.api_key.get_secret_value()})
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    def uses(self, device: DeviceKey, model_name: str) -> Uses | None:
+        if model_name not in self._ids:
+            return None  # from the file, which doesn't change
+        return Uses(device.id, device.key_hash, self._ids[model_name], self._settings(model_name))
+
+    def standing(self, uses: Uses) -> Literal["current", "changed", "revoked"]:
+        """Whether a connection may go on: "changed" means it has old settings."""
+        key = next((k for k in self._keys if k.id == uses.key_id and k.key_hash == uses.key_hash), None)
+        name = next((n for n, model_id in self._ids.items() if model_id == uses.model_id), None)
+        if key is None or name not in key.models:
+            return "revoked"
+        return "current" if self._settings(name) == uses.settings else "changed"
 
     @property
     def model_names(self) -> list[str]:
@@ -164,14 +242,14 @@ class ModelCatalog:
 
     def authenticate(self, token: str) -> DeviceKey | None:
         """The device this key belongs to. Every key is compared, so timing tells nothing."""
-        digest, found = _hash(token), None
+        digest, found = hash_key(token), None
         for key in self._keys:
             if hmac.compare_digest(key.key_hash, digest):
                 found = key
         return found
 
     def one_model_per_llm(self) -> list[str]:
-        return list({model.llm: name for name, model in reversed(self._models.items())}.values())
+        return list({model.llm: name for name, model in reversed(list(self._models.items()))}.values())
 
     def limit_speakers(self, model_name: str, client: Any | None) -> Any | None:
         """The speaker-id client, reduced to the names this model may see."""
@@ -310,21 +388,36 @@ def _expand(value: Any) -> Any:
 _KINDS = {"llm": {"openai-llm", "hermes"}, "stt": {"openai-stt"}, "tts": {"openai-tts", "minimax", "elevenlabs"}}
 
 
+def check_connection(conn: Any) -> None:
+    if conn.type in ("hermes", "minimax", "elevenlabs") and not conn.api_key.get_secret_value():
+        raise Problem("api_key", f"{conn.type} needs an api_key")
+    if conn.type == "elevenlabs" and not re.fullmatch(r"pcm_\d+|ulaw_8000", conn.output_format):
+        raise Problem("output_format", "output_format must be 'pcm_<rate>' or 'ulaw_8000'")
+
+
+def check_model(model: Model, connections: Mapping[str, Any]) -> None:
+    for role, kinds in _KINDS.items():
+        name = getattr(model, role)
+        target = connections.get(name)
+        if target is None:
+            raise Problem(role, f"there is no connection '{name}'")
+        if target.type not in kinds:
+            raise Problem(role, f"'{name}' is a {target.type} connection")
+    if connections[model.tts].type == "elevenlabs" and model.speed != 1.0:
+        raise Problem("speed", "not supported with elevenlabs")
+
+
 def _check(spec: ModelsFile, server_api_key: str | None) -> None:
     for name, conn in spec.connections.items():
-        if conn.type in ("hermes", "minimax", "elevenlabs") and not conn.api_key.get_secret_value():
-            raise ModelsFileError(f"connections.{name}: {conn.type} needs an api_key")
-        if conn.type == "elevenlabs" and not re.fullmatch(r"pcm_\d+|ulaw_8000", conn.output_format):
-            raise ModelsFileError(f"connections.{name}: output_format must be 'pcm_<rate>' or 'ulaw_8000'")
+        try:
+            check_connection(conn)
+        except Problem as exc:
+            raise ModelsFileError(f"connections.{name}: {exc.message}") from None
     for name, model in spec.models.items():
-        for role, kinds in _KINDS.items():
-            target = spec.connections.get(getattr(model, role))
-            if target is None:
-                raise ModelsFileError(f"models.{name}.{role}: there is no connection '{getattr(model, role)}'")
-            if target.type not in kinds:
-                raise ModelsFileError(f"models.{name}.{role}: '{getattr(model, role)}' is a {target.type} connection")
-        if spec.connections[model.tts].type == "elevenlabs" and model.speed != 1.0:
-            raise ModelsFileError(f"models.{name}.speed: not supported with elevenlabs")
+        try:
+            check_model(model, spec.connections)
+        except Problem as exc:
+            raise ModelsFileError(f"models.{name}.{exc.field}: {exc.message}") from None
     names: set[str] = set()
     tokens = {server_api_key} if server_api_key else set()
     for key in spec.keys:
@@ -342,10 +435,8 @@ def _check(spec: ModelsFile, server_api_key: str | None) -> None:
                 raise ModelsFileError(f"keys: '{key.name}' lists the model '{wanted}', which doesn't exist")
 
 
-def load_catalog(path: str | None, server_api_key: str | None = None) -> ModelCatalog | None:
-    """Read the models file. None if no file is configured; anything wrong with it raises."""
-    if not path:
-        return None
+def read_models_file(path: str, server_api_key: str | None = None) -> ModelsFile:
+    """Read and check the models file. Anything wrong with it raises ModelsFileError."""
     try:
         data = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506 (a SafeLoader)
         spec = ModelsFile.model_validate(_expand(data))
@@ -366,4 +457,9 @@ def load_catalog(path: str | None, server_api_key: str | None = None) -> ModelCa
     except ModelsFileError as exc:
         raise ModelsFileError(f"{path}: {exc}") from None
     logger.info("Models file %s: %s; %d device keys", path, ", ".join(spec.models), len(spec.keys))
-    return ModelCatalog(spec)
+    return spec
+
+
+def load_catalog(path: str | None, server_api_key: str | None = None) -> ModelCatalog | None:
+    """The models of the file, or None if no file is configured."""
+    return ModelCatalog.from_file(read_models_file(path, server_api_key)) if path else None

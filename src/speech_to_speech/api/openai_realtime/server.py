@@ -10,7 +10,8 @@ from speech_to_speech.api.openai_realtime.service import RealtimeService
 from speech_to_speech.api.openai_realtime.websocket_router import create_app
 
 if TYPE_CHECKING:
-    from speech_to_speech.model_catalog import ModelCatalog
+    from speech_to_speech.management.api import Management
+    from speech_to_speech.model_catalog import CatalogSource
     from speech_to_speech.pipeline.session_pipeline import HandlerFactory
 
 logger = logging.getLogger(__name__)
@@ -54,8 +55,10 @@ class RealtimeServer:
         speaker_client: object | None = None,
         speaker_diarize_enabled: bool = False,
         max_sessions: int = 1,
-        catalog: "ModelCatalog | None" = None,
+        catalog: "CatalogSource | None" = None,
+        management: "Management | None" = None,
     ) -> None:
+        self.management = management
         self.catalog = catalog
         self.stop_event = stop_event
         self.session_factory = session_factory
@@ -76,6 +79,7 @@ class RealtimeServer:
             speaker_client=self.speaker_client,
             diarize_enabled=self.speaker_diarize_enabled,
         )
+        self.service = service
         app = create_app(
             service=service,
             session_factory=self.session_factory,
@@ -84,6 +88,9 @@ class RealtimeServer:
             max_sessions=self.max_sessions,
             catalog=self.catalog,
         )
+
+        if self.management is not None:
+            self.management.start(service, self.session_factory, self.max_sessions, self.stop_event)
 
         if self.server_api_key:
             logger.info("Server API key authentication enabled")

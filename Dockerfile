@@ -45,6 +45,7 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu \
 # `pip install --no-deps -e .` below adds only the package itself and never pulls
 # a CUDA torch wheel over the CPU build.
 RUN pip install \
+        "cryptography>=43" \
         "fastapi>=0.115.0" \
         "httpx>=0.28.0" \
         "nltk==3.9.4" \
@@ -81,7 +82,7 @@ RUN pip install --no-deps -e .
 # ── Download NLTK punkt_tab tokenizer (needed for sentence splitting) ──
 RUN python -c "import nltk; nltk.download('punkt_tab'); nltk.download('averaged_perceptron_tagger_eng')"
 
-EXPOSE 8765
+EXPOSE 8765 8766
 
 ENTRYPOINT ["python", "-m", "speech_to_speech.s2s_pipeline"]
 CMD [ \

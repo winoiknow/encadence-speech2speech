@@ -106,7 +106,8 @@ All options can be set via CLI flags or environment variables.  Copy `.env.sampl
 ### Several models
 
 One server can offer several models, each with its own LLM, voice and history, and give every device
-its own key. See **[Several models on one server](docs/MODELS.md)**.
+its own key. See **[Several models on one server](docs/MODELS.md)**. To change them while it runs, see
+**[Managing models and keys](docs/MANAGEMENT.md)**.
 
 ### STT (`--stt openai-remote`)
 

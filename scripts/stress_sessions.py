@@ -188,7 +188,10 @@ class _Handler(BaseHTTPRequestHandler):
         texts = [json.dumps(m) for m in request["messages" if hermes else "input"] if m.get("role") == "user"]
         said = [(int(c), int(t)) for text in texts for c, t in SAID.findall(text)]
         if not said:  # the warm-up
-            return self._send(b'{"id":"r","object":"response","created_at":0,"model":"m","output":[]}')
+            text = {"type": "output_text", "text": "ready", "annotations": []}
+            message = {"id": "o", "type": "message", "role": "assistant", "status": "completed", "content": [text]}
+            answer = {"id": "r", "object": "response", "created_at": 0, "model": "m", "output": [message]}
+            return self._send(json.dumps(answer).encode())
         caller, turn = said[-1]
         if {c for c, _ in said} != {caller}:
             srv.problem(f"{name}: caller {caller}'s history holds someone else's words")

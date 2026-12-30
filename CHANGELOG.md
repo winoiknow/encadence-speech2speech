@@ -4,6 +4,24 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [0.9.0] — unreleased
+
+### Added
+
+- **Change models and device keys while s2s runs**, through a management API on its own internal port
+  (`UNIFIED_SYSTEM_ACCESS=True`). Models, services and keys move from the models file into a database,
+  with the services' API keys encrypted. A revoked key disconnects its device within a second, and a
+  changed model waits until nobody is speaking. It can also test each service, show who is connected,
+  and block a person. Off by default; without it nothing changes. See `docs/MANAGEMENT.md`.
+- `python -m speech_to_speech.management` lists and revokes device keys on the server itself.
+
+### Changed
+
+- New dependency: `cryptography`.
+- `docker-compose.yml` adds a `s2s_data` volume and port 8766, which only this machine can reach by default.
+
+---
+
 ## [0.8.0] — unreleased
 
 ### Added
