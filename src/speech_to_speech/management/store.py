@@ -59,6 +59,8 @@ ROLES = ("llm", "stt", "tts")
 SIMPLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PERSON = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
+NO_SUCH_SETTING = "There's no such setting, or it can't be changed."
+
 _connection: TypeAdapter[Any] = TypeAdapter(Connection)
 
 
@@ -104,7 +106,12 @@ def _problem(exc: ValidationError) -> Problem:
     # A connection's errors start with its type.
     where = [str(p) for p in first["loc"] if not re.fullmatch(r"openai-\w+|hermes|minimax|elevenlabs", str(p))]
     field = where[0] if where else None
-    return Problem(field, f"{field}: {first['msg']}" if field else first["msg"])
+    message = first["msg"].removeprefix("Value error, ")
+    if first["type"] == "extra_forbidden":
+        message = NO_SUCH_SETTING
+    elif first["type"] == "missing":
+        message = "This is needed."
+    return Problem(field, message[:1].upper() + message[1:])
 
 
 class Store:
@@ -315,7 +322,7 @@ class Store:
         except ValidationError as exc:
             raise _problem(exc) from None
         if extra := set(fields) - {"models"}:
-            raise Problem(sorted(extra)[0], f"{sorted(extra)[0]}: a key doesn't have this setting.")
+            raise Problem(sorted(extra)[0], NO_SUCH_SETTING)
         models = fields.get("models")
         known = {r["id"] for r in self._rows(MODEL)}
         if not isinstance(models, list) or not models or not all(isinstance(m, str) for m in models):
