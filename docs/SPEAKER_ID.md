@@ -174,6 +174,45 @@ curl -X POST https://<host>/v1/invites -H "Authorization: Bearer $LOCAL_ADMIN_TO
 Invalid/expired/revoked tokens return `404`/`410` and the page shows a friendly
 "ask for a new link" message.
 
+## Management by the enCadence console
+
+With `SPEAKER_ID_UNIFIED_ACCESS=True` in `.env`, the enCadence console can manage voices through an API on port 9101. It's
+off by default, and without it nothing changes. Set `SPEAKER_ID_MANAGEMENT_API_KEY` too (`openssl rand -hex 32`), then restart.
+
+- **People then sign in to the console.** Single sign-on on speaker-id's own pages is closed, so do this only once the console
+  works. `LOCAL_ADMIN_TOKEN` still works there, for emergencies. Invitation links keep working.
+- **The key gives full control** of every voice. The port uses plain HTTP and only this machine can reach it unless you set
+  `SPEAKER_ID_MANAGEMENT_BIND`. Never publish it.
+
+The rules for signing in, changes and errors are the same as for s2s: see [MANAGEMENT.md](MANAGEMENT.md#the-api). Everything is under
+`http://<server>:9101/manage/v1`:
+
+| Address | Methods | What for |
+|---|---|---|
+| `/health`, `/about`, `/status` | GET | Whether it runs, its version, and whether everything works |
+| `/voices` | GET, POST | List; add with `name`, `language`, `owner` and `consent` |
+| `/voices/{id}` | GET, PATCH, DELETE | Read; change name, language or owner; delete with all recordings |
+| `/voices/{id}/samples` | POST | Upload a recording as `file`. An unusable one is refused with the reason |
+| `/voices/test` | POST | Upload a recording as `file`: whose voice is it? |
+| `/invites` | GET, POST | Invitations still open; make one with `email` and either `name` or an existing `voice` |
+| `/invites/{id}` | DELETE | Cancel one |
+| `/people/{id}` | PUT, DELETE | Block or unblock with `{"blocked": true}`; delete every voice they own |
+
+```json
+{
+  "id": "u_4f0c…", "revision": 2, "name": "Kim", "language": "en", "owner": "p_12", "blocked": false, "samples": 5,
+  "created": "2026-12-30T11:09:20Z", "consent": {"given_by": "p_12", "at": "2026-12-30T11:09:20Z"}
+}
+```
+
+- **Consent.** A new voice needs `"consent": {"given_by": "<person ID>"}`. For someone who can't consent in the console, make an
+  invitation: they consent on their own page, and no recording is accepted before that. Voices from before this version, and
+  from invitations, have `given_by: null`.
+- **Names** are unique, ignoring case. A model in s2s can be limited to certain speakers; list them there by ID rather than by
+  name, so that renaming a voice doesn't change who the model may know about.
+- **Blocking** a person makes their voices come out as "unknown". They stay in the comparison, so nobody else is taken for them.
+- **Invitations** need `PUBLIC_BASE_URL`. The answer has the `link`, once, and `email_sent` says whether it was also emailed.
+
 ## Conference diarization (`/v1/diarize`)
 
 Splits a (possibly multi-speaker) clip into per-speaker spans and identifies each.
@@ -232,6 +271,9 @@ keep each turn and enrollment clip as received, so models can be compared on rea
 Turn file names include the decision and score. These are recordings of people's voices:
 get their consent first, then unset it and delete the folder when you are done.
 
+Deleting a voice also deletes its enrollment clips and the turns it was recognized in. Turns where it wasn't recognized can't be
+found that way, and neither can turns saved before version 0.7.0.
+
 ## Configuration
 
 | Env | Default | Meaning |
@@ -263,6 +305,9 @@ get their consent first, then unset it and delete the folder when you are done.
 | `INVITE_TTL_HOURS` | `72` | invite-link validity window (reusable until expiry/revoke) |
 | `PUBLIC_BASE_URL` | *(none)* | external URL used to build the emailed invite link (behind a proxy) |
 | `SMTP_HOST`/`PORT`/`USER`/`PASS`/`FROM`/`STARTTLS` | — | invite email relay (host unset → email is logged, not sent) |
+| `SPEAKER_ID_UNIFIED_ACCESS` | *(off)* | `True` opens the [management API](#management-by-the-encadence-console) and closes single sign-on here |
+| `SPEAKER_ID_MANAGEMENT_API_KEY` | *(none)* | key for it, at least 32 characters |
+| `SPEAKER_ID_MANAGEMENT_BIND` | `127.0.0.1` | host address for its port, 9101 |
 | `LOG_LEVEL` | `info` | log verbosity |
 
 The matching s2s-side client knobs (`SPEAKER_ID_ENABLED`, `SPEAKER_ID_BASE_URL`,
@@ -273,6 +318,6 @@ The matching s2s-side client knobs (`SPEAKER_ID_ENABLED`, `SPEAKER_ID_BASE_URL`,
 ## Privacy note
 
 Voice embeddings are **biometric data**. The enrollment flow captures consent, and
-the store supports hard-delete; retention/TTL, encryption-at-rest, and an audit log
+deleting a voice also overwrites its voiceprints in the database file. Backups keep them until you delete those too; retention/TTL, encryption-at-rest, and an audit log
 are tracked as remaining hardening. Encrypt the `speaker_data` volume at rest in
 production.

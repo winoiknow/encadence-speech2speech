@@ -204,6 +204,8 @@ services:
         TORCH_VARIANT: ${SPEAKER_ID_TORCH:-cpu}
     ports:
       - "9100:9100"
+      # Management API. Closed unless SPEAKER_ID_UNIFIED_ACCESS=True. Internal network only; never publish it.
+      - "${SPEAKER_ID_MANAGEMENT_BIND:-127.0.0.1}:9101:9101"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # ── Recognition / embedding ──────────────────────────────────────
@@ -255,6 +257,11 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-speaker-id@localhost}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-1}
+      # ── Management by the enCadence console (docs/SPEAKER_ID.md) ─────
+      # Own names in .env, because s2s reads the same file and has its own switch and key.
+      UNIFIED_SYSTEM_ACCESS: ${SPEAKER_ID_UNIFIED_ACCESS:-}
+      MANAGEMENT_API_KEY: ${SPEAKER_ID_MANAGEMENT_API_KEY:-}
+      MANAGEMENT_LISTEN_HOST: 0.0.0.0  # inside the container; SPEAKER_ID_MANAGEMENT_BIND says who can reach it
     volumes:
       - speaker_data:/data
     restart: unless-stopped

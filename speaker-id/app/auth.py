@@ -43,6 +43,13 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _switch(name: str) -> bool:
+    text = os.environ.get(name, "").strip().lower()
+    if text not in ("", "true", "false"):
+        raise SystemExit(f"Not starting: {name} must be True or False")
+    return text == "true"
+
+
 def _csv(name: str) -> set[str]:
     return {v.strip().lower() for v in os.environ.get(name, "").split(",") if v.strip()}
 
@@ -51,6 +58,9 @@ def _csv(name: str) -> set[str]:
 class AuthConfig:
     # OIDC (in-app, authlib)
     oidc_enabled: bool = field(default_factory=lambda: _env_bool("OIDC_ENABLED", False))
+    # The enCadence console manages voices, and people sign in there. Here only the
+    # local-admin token still works, for emergencies.
+    unified: bool = field(default_factory=lambda: _switch("UNIFIED_SYSTEM_ACCESS"))
     oidc_discovery_url: str = field(default_factory=lambda: os.environ.get("OIDC_DISCOVERY_URL", ""))
     oidc_client_id: str = field(default_factory=lambda: os.environ.get("OIDC_CLIENT_ID", ""))
     oidc_client_secret: str = field(default_factory=lambda: os.environ.get("OIDC_CLIENT_SECRET", ""))
@@ -67,8 +77,12 @@ class AuthConfig:
     service_api_key: str = field(default_factory=lambda: os.environ.get("SERVICE_API_KEY", ""))
 
     @property
+    def sso(self) -> bool:
+        return self.oidc_enabled and not self.unified
+
+    @property
     def admin_enforced(self) -> bool:
-        return self.oidc_enabled or bool(self.local_admin_token)
+        return self.unified or self.oidc_enabled or bool(self.local_admin_token)
 
 
 _config = AuthConfig()
@@ -96,12 +110,12 @@ def log_startup_state() -> None:
                        "Keep the service on a trusted network until then.")
     else:
         modes = []
-        if _config.oidc_enabled:
+        if _config.sso:
             modes.append("OIDC")
         if _config.local_admin_token:
             modes.append("local-admin")
-        logger.info("Admin gate ENFORCED via %s", "+".join(modes))
-        if _config.oidc_enabled and not (_config.oidc_allowed_emails or _config.oidc_allowed_domain):
+        logger.info("Admin gate ENFORCED via %s", "+".join(modes) or "the enCadence console only")
+        if _config.sso and not (_config.oidc_allowed_emails or _config.oidc_allowed_domain):
             logger.warning("OIDC has no allowlist (OIDC_ALLOWED_EMAILS / OIDC_ALLOWED_DOMAIN) — "
                            "ANY user your IdP authenticates becomes an admin.")
     if not _config.service_api_key:
@@ -134,11 +148,17 @@ def _bearer(request: Request) -> Optional[str]:
     return h[7:].strip() if h.lower().startswith("bearer ") else None
 
 
+def _signed_in(request: Request) -> Optional[dict]:
+    """Who signed in with this browser. Single sign-on doesn't count while the console is in charge."""
+    admin = request.session.get("admin")
+    return None if admin and admin.get("via") == "oidc" and not _config.sso else admin
+
+
 def admin_session(request: Request) -> Optional[dict]:
     """Non-raising: the current admin identity, or None. Used by the page route."""
     if not _config.admin_enforced:
         return {"via": "open"}
-    admin = request.session.get("admin")
+    admin = _signed_in(request)
     if admin:
         return admin
     # Allow the local-admin token as a bearer too, so scripted/curl admin works.
@@ -167,7 +187,7 @@ def require_service_key(request: Request) -> None:
     tok = _bearer(request)
     if tok and hmac.compare_digest(tok, _config.service_api_key):
         return
-    if request.session.get("admin"):  # an authenticated admin may exercise the data plane
+    if _signed_in(request):  # an authenticated admin may exercise the data plane
         return
     raise HTTPException(status_code=401, detail="service api key required")
 
@@ -193,12 +213,14 @@ router = APIRouter()
 def _login_page(expired: bool = False) -> str:
     notice = "<p>That sign-in attempt expired. Please sign in again.</p>" if expired else ""
     sso = ('<a class="btn" href="/auth/oidc/login">Sign in with SSO</a>'
-           if _config.oidc_enabled else "")
+           if _config.sso else "")
     local = ('<form method="post" action="/auth/local">'
              '<input type="password" name="token" placeholder="Local admin token" autofocus required>'
              '<button class="btn" type="submit">Sign in</button></form>'
              if _config.local_admin_token else "")
-    if not (sso or local):
+    if _config.unified:
+        notice += "<p>Voices are managed in the enCadence console now. Please sign in there.</p>"
+    elif not (sso or local):
         local = "<p>No admin auth configured — the console is open.</p>"
     return f"""<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>speaker-id admin sign in</title>
@@ -216,7 +238,7 @@ def login_page(expired: bool = False) -> HTMLResponse:
 
 @router.get("/auth/oidc/login", include_in_schema=False)
 async def oidc_login(request: Request):
-    if not _config.oidc_enabled:
+    if not _config.sso:
         raise HTTPException(status_code=404, detail="OIDC not enabled")
     redirect_uri = request.url_for("oidc_callback")
     # Register THIS EXACT value as the redirect URI in your IdP (strict match,
@@ -243,7 +265,7 @@ async def _exchange_code(app, request: Request) -> dict:
 
 @router.get("/auth/oidc/callback", name="oidc_callback", include_in_schema=False)
 async def oidc_callback(request: Request):
-    if not _config.oidc_enabled:
+    if not _config.sso:
         raise HTTPException(status_code=404, detail="OIDC not enabled")
     error = request.query_params.get("error")
     if error:

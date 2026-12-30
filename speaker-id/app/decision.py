@@ -8,6 +8,7 @@ the *why* is always visible (every field echoes back to the caller).
 
   * top-1 score < threshold              → unknown   (nothing close enough)
   * top-1 − top-2 < ambiguous_margin     → ambiguous (two too close to call)
+  * top-1 is blocked                     → unknown   (without a score: it would hint at them)
   * else                                 → known     (top-1's speaker)
 """
 
@@ -37,4 +38,6 @@ def decide(matches: list[Match], threshold: float, ambiguous_margin: float) -> V
         return Verdict("unknown", None, None, top.score, runner)
     if (top.score - runner) < ambiguous_margin:
         return Verdict("ambiguous", None, None, top.score, runner)
+    if top.blocked:
+        return Verdict("unknown", None, None, 0.0, 0.0)
     return Verdict("known", top.speaker_id, top.name, top.score, runner)
