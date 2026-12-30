@@ -25,6 +25,8 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 - **After interrupting a long reply, the next one could start many seconds late.** The rest of the old
   reply was still turned into speech and thrown away first. With MiniMax and ElevenLabs that also
   used up credit.
+- **"Sorry, I ran into a problem with that" when Hermes wanted approval for a command.** s2s now
+  refuses such requests at once, and Hermes answers without the command. Nothing can be approved by voice.
 - With `*_MAX_CONCURRENCY` set, a turn could wait forever for a free slot. It now gives up after
   10 seconds, or at once when interrupted.
 - `TTS_MAX_CONCURRENCY` had no effect with MiniMax and ElevenLabs.

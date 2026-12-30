@@ -1,10 +1,12 @@
 """BACKEND_HERMES: Hermes keeps the history, s2s sends only what is new."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
-from openai import Stream
+from openai import OpenAI, Stream
 from openai.types.chat import ChatCompletionChunk
 from openai.types.realtime import RealtimeSessionCreateRequest
 from openai.types.responses import (
@@ -18,7 +20,7 @@ from speech_to_speech.api.openai_realtime.runtime_config import RuntimeConfig
 from speech_to_speech.LLM.chat import Chat, make_assistant_message, make_user_message
 from speech_to_speech.LLM.responses_api_language_model import ResponsesApiModelHandler, _backend_is_hermes
 from speech_to_speech.pipeline.cancel_scope import CancelScope
-from speech_to_speech.pipeline.messages import GenerateResponseRequest
+from speech_to_speech.pipeline.messages import GenerateResponseRequest, LLMResponseChunk
 
 
 def _chunk(text=None, **extra):
@@ -163,3 +165,33 @@ def test_other_backends_get_the_full_history():
 def test_switch_values(monkeypatch, value, expected):
     monkeypatch.setenv("BACKEND_HERMES", value)
     assert _backend_is_hermes() is expected
+
+
+def test_approval_requests_are_refused_and_the_turn_goes_on():
+    """Sent as Hermes sends them: its own event, whose "choices" are the possible answers."""
+    looked, refusals = [], []
+    asked = {"event": "approval.request", "run_id": "run-1", "request_id": "r1", "command": "python"}
+    asked["choices"] = ["once", "session", "always", "deny"]
+    answer = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m"}
+    answer["choices"] = [{"index": 0, "delta": {"content": "Four."}, "finish_reason": None}]
+    sse = f"event: approval.request\ndata: {json.dumps(asked)}\n\ndata: {json.dumps(answer)}\n\ndata: [DONE]\n\n"
+
+    def hermes(request):
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
+        if request.method == "GET":
+            looked.append(request.url.path)
+            pending = [{"kind": "approval", "prompt_id": "r1", "execution_generation": 3}]
+            return httpx.Response(200, json={"pending_controls": pending if len(looked) > 1 else []})
+        refusals.append((request.url.path, json.loads(request.content), request.headers["Authorization"]))
+        return httpx.Response(200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(hermes))
+    client = OpenAI(api_key="k", base_url="http://hermes/p/home/v1", http_client=http)
+    cfg = _config()
+    cfg.chat.add_item(make_user_message("What is two plus two?"))
+    out = list(_handler(client).process(GenerateResponseRequest(runtime_config=cfg)))
+    assert [o.text for o in out if isinstance(o, LLMResponseChunk)] == ["Four."]
+    assert looked == ["/p/home/v1/runs/run-1"] * 2
+    answer = {"choice": "deny", "request_id": "r1", "execution_generation": 3}
+    assert refusals == [("/p/home/v1/runs/run-1/approval", answer, "Bearer k")]
