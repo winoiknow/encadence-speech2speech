@@ -73,7 +73,8 @@ def _text_delta(event: Any) -> str:
         return event.delta
     # Hermes' own events (tool progress, status) also parse as chunks, without choices.
     if isinstance(event, ChatCompletionChunk) and event.choices:
-        return event.choices[0].delta.content or ""
+        delta = getattr(event.choices[0], "delta", None)  # an approval request lists its answers here
+        return (delta.content if delta else None) or ""
     return ""
 
 
@@ -270,6 +271,27 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         )
         return stream, items
 
+    def _refuse_approval(self, request: dict[str, Any]) -> None:
+        """Answer no when Hermes wants a person to approve a command.
+
+        Anyone near a microphone could say yes, so nothing is ever approved by voice. Answering
+        at once lets Hermes carry on another way; it would wait a minute otherwise.
+        """
+        logger.warning("Hermes asked for approval to run a command; refused, as calls can't approve anything")
+        client = self.client.with_options(max_retries=0, timeout=5)
+        run = f"/runs/{request['run_id']}"
+        for _ in range(20):  # the event can arrive just before the request is listed
+            status: Any = client.get(run, cast_to=object)
+            waiting = [c for c in status.get("pending_controls") or [] if c.get("kind") == "approval"]
+            for control in waiting:
+                answer = {"request_id": control["prompt_id"], "choice": "deny"}
+                answer["execution_generation"] = control["execution_generation"]
+                client.post(f"{run}/approval", body=answer, cast_to=object)
+            if waiting:
+                return
+            time.sleep(0.1)
+        raise RuntimeError("Hermes doesn't list the approval request")
+
     def _stop_waiting(self, gen: int | None) -> bool:
         """True once the turn waiting for a slot was interrupted or its session ended."""
         stale = gen is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(gen)
@@ -355,7 +377,9 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                     elif isinstance(raw_event, ChatCompletionChunk):
                         # Hermes runs its own tools; it only reports their progress.
                         extra = raw_event.model_extra or {}
-                        if extra.get("tool") and extra.get("status") == "running":
+                        if self.backend_hermes and extra.get("event") == "approval.request":
+                            self._refuse_approval(extra)
+                        elif extra.get("tool") and extra.get("status") == "running":
                             logger.info("Hermes tool: %s", extra["tool"])
                         if raw_event.usage:
                             input_tokens = raw_event.usage.prompt_tokens or 0
