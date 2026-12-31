@@ -4,7 +4,9 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [0.9.0] — unreleased
+## [0.9.0] — 2026-12-31
+
+This release also contains 0.7.1 and 0.8.0, which weren't published on their own.
 
 ### Added
 
@@ -37,7 +39,7 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [0.8.0] — unreleased
+## [0.8.0] — 2026-12-29
 
 ### Added
 
