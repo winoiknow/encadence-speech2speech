@@ -119,7 +119,7 @@ login. `/healthz` is always open.
 | `OIDC_DISCOVERY_URL` | yes | the IdP's `…/.well-known/openid-configuration` |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | yes | the app credentials from your IdP |
 | `OIDC_ALLOWED_EMAILS` | one of these | comma list of admin emails |
-| `OIDC_ALLOWED_DOMAIN` | one of these | any email `@domain` (e.g. `anteon.group`) |
+| `OIDC_ALLOWED_DOMAIN` | one of these | any email `@domain` (e.g. `example.com`) |
 | `SESSION_SECRET` | recommended | stable random value so logins survive restarts |
 
 > **Without an allowlist, *any* user your IdP authenticates becomes an admin** —

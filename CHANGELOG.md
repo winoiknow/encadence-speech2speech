@@ -4,7 +4,9 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [0.9.0] — unreleased
+## [0.9.0] — 2026-12-31
+
+This release also contains 0.7.1 and 0.8.0, which weren't published on their own.
 
 ### Added
 
@@ -17,6 +19,7 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 - **Device certificates (mTLS).** Each model can ask devices for a certificate as well as their key: `off` (the default),
   `optional` or `required`. The first certificate ties the key to it, so a stolen key alone is useless. s2s follows the
   revocation list of a step-ca server, and can hand out certificates to devices. See `docs/CERTIFICATES.md`.
+- Certificates also work behind Caddy and Traefik, not only nginx.
 - `public_only` for a service: s2s then reaches it only over an encrypted connection to an address on the internet, never in
   the local network, and checks that each time it connects. For services that someone other than an admin entered.
 - **speaker-id 0.7.0** has a management API too (`SPEAKER_ID_UNIFIED_ACCESS=True`, port 9101): voices can have an
@@ -36,7 +39,7 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [0.8.0] — unreleased
+## [0.8.0] — 2026-12-29
 
 ### Added
 
