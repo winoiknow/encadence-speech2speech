@@ -184,6 +184,25 @@ def test_only_the_proxys_word_counts(ca):
     assert checks.presented(lower) == Shown("phone-1", format(phone.serial_number, "x"))
 
 
+def test_caddy_and_traefik_pass_a_certificate_on_their_own_way(ca):
+    checks = Certificates.from_env(ca.env)
+    phone = ca.device("phone-1")
+    shown = Shown("phone-1", format(phone.serial_number, "x"))
+    bare = base64.b64encode(phone.public_bytes(Encoding.DER)).decode()
+    caddy = {"x-client-proxy": PROXY, "x-client-verify": "SUCCESS", "x-client-cert": bare}
+    traefik = {"x-client-proxy": PROXY, "x-client-verify": "TRAEFIK", "x-forwarded-tls-client-cert": f"{bare},{bare[::-1]}"}
+    assert checks.presented(caddy) == checks.presented(traefik) == shown
+    for headers in (
+        {**caddy, "x-client-cert": ""},
+        {**caddy, "x-client-cert": "!junk"},
+        {**traefik, "x-forwarded-tls-client-cert": ""},
+        {**traefik, "x-client-verify": "NONE"},
+        # Behind another proxy, a visitor can add Traefik's header.
+        {**caddy, "x-client-cert": "", "x-forwarded-tls-client-cert": bare},
+    ):
+        assert checks.presented(headers) is None, headers
+
+
 @pytest.mark.parametrize(
     "changes, message",
     [

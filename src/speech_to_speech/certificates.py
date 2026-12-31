@@ -100,6 +100,25 @@ def read_request(pem: Any) -> x509.CertificateSigningRequest:
     return csr
 
 
+# What the proxy says in X-Client-Verify when it checked a certificate, and the header the certificate is then in. It has to say
+# where to look, because a proxy passes on headers it doesn't know, and a visitor could have made those up.
+CERTIFICATE_IN = {"SUCCESS": "x-client-cert", "TRAEFIK": "x-forwarded-tls-client-cert"}
+
+
+def read_shown(headers: Mapping[str, str]) -> x509.Certificate | None:
+    """The certificate the proxy passed on, or None if the device showed none. Raises ValueError if it can't be read.
+
+    nginx sends escaped PEM. Caddy and Traefik send only the base64 in it, Traefik also the issuers after a comma.
+    """
+    where = CERTIFICATE_IN.get(headers.get("x-client-verify", ""))
+    text = unquote(headers.get(where, "")).split(",")[0].strip() if where else ""
+    if not text:
+        return None
+    if text.startswith("-----BEGIN"):
+        return x509.load_pem_x509_certificate(text.encode())
+    return x509.load_der_x509_certificate(base64.b64decode(text, validate=True))
+
+
 class Certificates:
     def __init__(self, proxy_secret: str, ca_url: str, ca_roots: str, provisioner: str, key_file: str) -> None:
         """Without a ``key_file`` s2s checks certificates, but doesn't hand them out."""
@@ -159,10 +178,10 @@ class Certificates:
                 )
             return None
         self.through_proxy = True
-        if headers.get("x-client-verify") != "SUCCESS":
-            return None
         try:
-            cert = x509.load_pem_x509_certificate(unquote(headers.get("x-client-cert", "")).encode())
+            cert = read_shown(headers)
+            if cert is None:
+                return None
             name = _common_name(cert)
         except ValueError:
             name = ""

@@ -9,7 +9,7 @@ It's off by default, and you choose it per model.
 
 - The [database](MANAGEMENT.md): certificates don't work with only a models file.
 - A [step-ca](https://smallstep.com/docs/step-ca/) server that publishes its revocation list.
-- nginx or NPMPlus in front of s2s. It checks the certificates and passes the result on.
+- nginx, NPMPlus, Caddy or Traefik in front of s2s. It checks the certificates and passes the result on.
 
 ## Set it up
 
@@ -42,6 +42,14 @@ For the address your devices use:
    ```
 
    In NPMPlus, put them behind the gear next to the redirect of the `/` location, not in the box for the whole server.
+
+   **Caddy** sends the certificate in another form, which s2s also understands. Use `client_auth` with `mode verify_if_given`, and
+   `header_up X-Client-Verify SUCCESS` with `header_up X-Client-Cert {http.request.tls.client.certificate_der_base64}`.
+
+   **Traefik** uses its own header. Send `X-Client-Verify: TRAEFIK`, empty `X-Forwarded-Tls-Client-Cert` first so that visitors can't
+   make it up, and then add the middleware `passTLSClientCert` with `pem: true`.
+
+   Complete examples: [enCadence's proxy settings](https://github.com/winoiknow/enCadence-voice/tree/main/suite/proxy).
 
 Then connect a device once. `/status` in the management API shows whether the CA answers and whether the proxy is set up right.
 
