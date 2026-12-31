@@ -180,13 +180,14 @@ class Certificates:
         self.through_proxy = True
         try:
             cert = read_shown(headers)
-            if cert is None:
-                return None
-            name = _common_name(cert)
+            name = _common_name(cert) if cert else ""
         except ValueError:
-            name = ""
+            logger.warning("The proxy sent a certificate that can't be read")
+            return None
+        if cert is None:
+            return None
         if not name:
-            logger.warning("The proxy sent a certificate without a name, or one that can't be read")
+            logger.warning("The proxy sent a certificate without a name")
             return None
         return Shown(name, format(cert.serial_number, "x"))
 

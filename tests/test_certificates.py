@@ -190,7 +190,11 @@ def test_caddy_and_traefik_pass_a_certificate_on_their_own_way(ca):
     shown = Shown("phone-1", format(phone.serial_number, "x"))
     bare = base64.b64encode(phone.public_bytes(Encoding.DER)).decode()
     caddy = {"x-client-proxy": PROXY, "x-client-verify": "SUCCESS", "x-client-cert": bare}
-    traefik = {"x-client-proxy": PROXY, "x-client-verify": "TRAEFIK", "x-forwarded-tls-client-cert": f"{bare},{bare[::-1]}"}
+    traefik = {
+        "x-client-proxy": PROXY,
+        "x-client-verify": "TRAEFIK",
+        "x-forwarded-tls-client-cert": f"{bare},{bare[::-1]}",
+    }
     assert checks.presented(caddy) == checks.presented(traefik) == shown
     for headers in (
         {**caddy, "x-client-cert": ""},
