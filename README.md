@@ -53,8 +53,8 @@ Three services must be reachable on your network:
 
 ```bash
 # 1. Clone this repo
-git clone git@github.com:winoiknow/speech2speech.git
-cd speech2speech
+git clone git@github.com:winoiknow/encadence-speech2speech.git
+cd encadence-speech2speech
 
 # 2. Copy the sample env file and edit for your environment
 cp .env.sample .env
