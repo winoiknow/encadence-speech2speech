@@ -375,8 +375,8 @@ First-audio latency (speech_stopped → first audio delta), seconds:
 | 4 | 20 | 70.0% | 8.491 | 12.604 | 14.022 | 14.377 |
 | 8 | 40 | 50.0% | 11.900 | 15.352 | 18.061 | 18.738 |
 
-_Run: 2026-06-14, remote stack (whisper.anteon.group STT, MiniMax WS TTS, Hermes
-responses-api LLM @ 192.168.1.36), `--rounds 5`, direct-to-container._
+_Run: 2026-06-14, remote stack (Whisper STT, MiniMax WS TTS, Hermes
+responses-api LLM), `--rounds 5`, direct-to-container._
 
 **Reading it:** the binding constraint is the **success rate**, not latency.
 Baseline first-audio (~7.2 s p50 / 8.8 s p95) is LLM/TTS-bound as in §1. It holds
