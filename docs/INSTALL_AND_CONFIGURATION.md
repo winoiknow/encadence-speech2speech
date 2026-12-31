@@ -1,6 +1,6 @@
 # Install & Configuration Guide
 
-This is the complete setup and configuration reference for **winoiknow/speech2speech** —
+This is the complete setup and configuration reference for **winoiknow/encadence-speech2speech** —
 a zero-local-inference, OpenAI Realtime–compatible voice agent server. The server
 process loads **no ML models** for STT/TTS/LLM; all of that work is delegated to
 external HTTP/WebSocket services. The only thing that runs in-process is a tiny CPU
@@ -91,8 +91,8 @@ Host requirements: Docker + Docker Compose v2 (for the container path) **or** Py
 
 ```bash
 # 1. Clone
-git clone git@github.com:winoiknow/speech2speech.git
-cd speech2speech
+git clone git@github.com:winoiknow/encadence-speech2speech.git
+cd encadence-speech2speech
 
 # 2. Configure
 cp .env.sample .env
