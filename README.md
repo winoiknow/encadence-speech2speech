@@ -1,5 +1,9 @@
 <p align="center"><img src="docs/banner.png" alt="enCadence speech2speech" width="100%"></p>
 
+> 📖 **Part of enCadence.** To install it together with the console, phone actions and voice recognition, start with the **[enCadence wiki](https://github.com/winoiknow/enCadence-voice/wiki)**.
+> It covers [services and models](https://github.com/winoiknow/enCadence-voice/wiki/Services-and-models), [conversations](https://github.com/winoiknow/enCadence-voice/wiki/Conversations), [device certificates](https://github.com/winoiknow/enCadence-voice/wiki/Device-certificates)
+> and [troubleshooting](https://github.com/winoiknow/enCadence-voice/wiki/Troubleshooting). This page is for running the server alone.
+
 Already have a Speech-To-Text and a preferred voice in a Test-to-Speech server you're running? Want to use your local Agent harness such as Hermes or Openclaw as an LLM? Want to utilize the OpenAI Realtime SDK in your app without the crazy cost? Now you can. A /realtime emulator ran completely on premise with tools you already have.
 A fork of [huggingface/speech-to-speech](https://github.com/huggingface/speech-to-speech) extended to run as a **bring-your-own-inference** OpenAI Realtime-compatible voice agent server.  All speech and language processing is delegated to three external HTTP services — no ML models are loaded in the server process itself.
 
