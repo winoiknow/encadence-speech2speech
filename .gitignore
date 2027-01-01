@@ -1,3 +1,4 @@
+# From huggingface/speech-to-speech; modified 2026 by winoiknow (Eric Alborn, Anteon Group).
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

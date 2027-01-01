@@ -1,12 +1,13 @@
+# Copyright 2024 The HuggingFace Inc. team
+# Licensed under the Apache License, Version 2.0 (the "License").
+# See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+
 from __future__ import annotations
 
-import base64
-import io
 import re
-from typing import TYPE_CHECKING, Optional
-
-if TYPE_CHECKING:
-    from PIL import Image
+from typing import Optional
 
 SMART_PUNCT_TRANSLATION = str.maketrans(
     {
@@ -60,24 +61,3 @@ def resolve_auto_language(language_code: Optional[str]) -> tuple[Optional[str], 
     if language_code not in WHISPER_LANGUAGE_TO_LLM_LANGUAGE:
         return language_code, None
     return language_code, WHISPER_LANGUAGE_TO_LLM_LANGUAGE.get(language_code)
-
-
-def image_url_to_pil(image_url: str) -> Image.Image:
-    """Convert an image URL or base64 data URI to a PIL Image.
-
-    Accepts:
-    - 'data:image/...;base64,<b64>' data URIs
-    - 'https://...`` or ``http://...' URLs (fetched with a 10s timeout)
-
-    Imports Pillow/requests lazily: this is a VLM-only helper, so the voice path
-    never pulls those in (and they are not runtime dependencies of this build).
-    """
-    import requests  # type: ignore[import-untyped]
-    from PIL import Image
-
-    if image_url.startswith("data:"):
-        _, b64_data = image_url.split(",", 1)
-        return Image.open(io.BytesIO(base64.b64decode(b64_data)))
-    resp = requests.get(image_url, timeout=10)
-    resp.raise_for_status()
-    return Image.open(io.BytesIO(resp.content))

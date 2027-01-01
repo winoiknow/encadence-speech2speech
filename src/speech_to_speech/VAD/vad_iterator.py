@@ -1,3 +1,12 @@
+# Copyright 2024 The HuggingFace Inc. team
+# Licensed under the Apache License, Version 2.0 (the "License").
+# See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+#
+# Based on VADIterator from Silero VAD, Copyright (c) 2020-present Silero Team
+# (MIT, see LICENSE.silero-vad in VAD/models).
+
 from collections import deque
 
 import torch

@@ -1,3 +1,9 @@
+# Copyright 2024 The HuggingFace Inc. team
+# Licensed under the Apache License, Version 2.0 (the "License").
+# See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+
 """Integration tests for api.openai_realtime.websocket_router.
 
 Uses Starlette's synchronous TestClient with WebSocket support to exercise
