@@ -4,7 +4,7 @@
 > It covers [services and models](https://github.com/winoiknow/enCadence-voice/wiki/Services-and-models), [conversations](https://github.com/winoiknow/enCadence-voice/wiki/Conversations), [device certificates](https://github.com/winoiknow/enCadence-voice/wiki/Device-certificates)
 > and [troubleshooting](https://github.com/winoiknow/enCadence-voice/wiki/Troubleshooting). This page is for running the server alone.
 
-Already have a Speech-To-Text and a preferred voice in a Test-to-Speech server you're running? Want to use your local Agent harness such as Hermes or Openclaw as an LLM? Want to utilize the OpenAI Realtime SDK in your app without the crazy cost? Now you can. A /realtime emulator ran completely on premise with tools you already have.
+Already have a Speech-To-Text and a preferred voice in a Text-to-Speech server you're running? Want to use your local Agent harness such as Hermes or Openclaw as an LLM? Want to utilize the OpenAI Realtime SDK in your app without the crazy cost? Now you can. A /realtime emulator ran completely on premise with tools you already have.
 A fork of [huggingface/speech-to-speech](https://github.com/huggingface/speech-to-speech) extended to run as a **bring-your-own-inference** OpenAI Realtime-compatible voice agent server.  All speech and language processing is delegated to three external HTTP services — no ML models are loaded in the server process itself.
 
 > 📖 **[Install & Configuration Guide →](docs/INSTALL_AND_CONFIGURATION.md)** — the
@@ -16,15 +16,42 @@ A fork of [huggingface/speech-to-speech](https://github.com/huggingface/speech-t
 
 ---
 
-## New in 0.3.0
+## Features
 
-- **Multi-session** — one process serves up to `S2S_MAX_SESSIONS` concurrent warm connections, each with its own isolated `SessionPipeline`. Defaults to `1` (unchanged single-session behavior); only valid when STT/TTS/LLM are all remote.
-- **Speaker identification & diarization** — optional, concurrent-with-STT `/v1/identify` tagging and off-hot-path conference diarization (both off by default). The speaker-id service is bundled in this repo (`speaker-id/`) and builds from the same compose — see the [Speaker-ID guide](docs/SPEAKER_ID.md).
-- **Acoustic echo cancellation** — WebRTC AEC3 / speex on the input path with far-aware VAD gating, so a full-duplex client can barge in without phantom triggers.
-- **Smart Turn v3 end-of-turn** — optional semantic endpointing (`TURN_DETECTION=smart_turn`) so a mid-thought pause doesn't cut the user off.
-- **Warm-connection friendly** — startup pre-warm (VAD / Smart Turn / LLM), once-per-process LLM warmup, configurable WebSocket keepalive, observability (`/v1/sessions`, `/v1/usage`).
+**Conversations**
 
-See the [Install & Configuration Guide](docs/INSTALL_AND_CONFIGURATION.md) and [CHANGELOG.md](CHANGELOG.md) for details.
+- **OpenAI Realtime API** at `/v1/realtime`, so apps made for OpenAI's Realtime API can talk to your own services.
+- **Bring your own services.** Speech-to-text and text-to-speech from any OpenAI-compatible server, or voices from ElevenLabs or MiniMax (with voice cloning). The LLM can be Hermes, vLLM or anything else with an OpenAI-compatible API.
+- **Interrupt it any time.** New speech stops the reply, also while the AI is still thinking.
+- **Knows when you're done.** Voice detection is built in. Optional [Smart Turn v3](docs/INSTALL_AND_CONFIGURATION.md) doesn't cut you off when you pause mid-sentence.
+- **Optional echo cancellation** (WebRTC AEC3 or Speex), so the assistant doesn't interrupt itself on a device with an open loudspeaker.
+- **Fast replies.** Speech starts playing while the rest is still being made, and the models for voice detection are loaded before the first call.
+- **Made for agents.** With `BACKEND_HERMES`, each call is one Hermes chat that keeps its own history, and interrupting a reply stops the work in Hermes too. During long tool runs, a keepalive tells the device that the connection is still alive.
+
+**Models and devices**
+
+- **[Several models on one server](docs/MODELS.md)**, each with its own LLM, voice, history and limits. A device chooses one by name.
+- **A key for each device**, limited to the models you choose.
+- **Several conversations at once**, kept apart from each other. Set how many with `S2S_MAX_SESSIONS` (1 by default).
+- **[Change models, services and keys while it runs](docs/MANAGEMENT.md)**, through a management API or the [enCadence console](https://github.com/winoiknow/enCadence-voice). A revoked key disconnects its device within a second.
+
+**Who is talking**
+
+- **[Speaker recognition](docs/SPEAKER_ID.md)** tells the AI who is speaking. The service is included, runs on a CPU or an NVIDIA GPU, and has a page for enrolling voices and inviting people.
+- **Optional diarization** for conversations with several people in the room.
+
+**Security and privacy**
+
+- **[Device certificates (mTLS)](docs/CERTIFICATES.md)** from your own step-ca: off, optional or required for each model. A stolen key alone is then useless.
+- **What people say isn't logged**, unless you turn that on.
+- **Services' API keys are encrypted** when you manage them while it runs, and services entered by others can be limited to public, encrypted addresses.
+
+**Running it**
+
+- **No GPU needed.** s2s runs on the CPU from one Docker Compose file, because the large AI models run in your own services.
+- **See what's going on:** `/v1/sessions` and `/v1/usage` show who is connected and what was used.
+
+Most of this is optional and off until you turn it on. See the [Install & Configuration Guide](docs/INSTALL_AND_CONFIGURATION.md) for every setting, and the [CHANGELOG](CHANGELOG.md) for what changed in each version.
 
 ---
 
@@ -177,7 +204,7 @@ Streams over MiniMax's T2A v2 **WebSocket** (stdlib client, no extra dependency)
 **Notes:**
 
 - **The WebSocket path requires a paid MiniMax account** (the free tier rejects the WS handshake). Voice cloning is a paid feature; a **system voice** works for testing the integration before committing to a clone.
-- **Why MiniMax here:** it's the low-latency option that *also* supports voice cloning — `pcm_16000` over WS gives ElevenLabs-class TTFB (measured ~0.27 s warm) with a custom voice, where on-prem F5 buffers to ~3–9 s. See `scripts/probe_minimax.py` to measure TTFB from your network before integrating.
+- **Why MiniMax here:** it's the low-latency option that *also* supports voice cloning — `pcm_16000` over WS gives ElevenLabs-class TTFB (measured ~0.27 s warm) with a custom voice, where some self-hosted voice-cloning servers take several seconds. See `scripts/probe_minimax.py` to measure TTFB from your network before integrating.
 - **v1 connects per utterance** (~0.5 s cold TTFB, includes the WS handshake). A warm persistent connection (~0.27 s) is a planned optimization.
 
 ### LLM (`--llm_backend responses-api`)
