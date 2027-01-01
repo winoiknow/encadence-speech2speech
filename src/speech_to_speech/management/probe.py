@@ -20,10 +20,10 @@ import openai
 
 from speech_to_speech.model_catalog import Model, ModelCatalog, OpenAILLM, OpenAISTT, OpenAITTS
 from speech_to_speech.pipeline.messages import Transcription, TTSInput, VADAudio
-from speech_to_speech.s2s_pipeline import get_llm_handler, get_stt_handler, get_tts_handler
+from speech_to_speech.pipeline.services import build_llm, build_stt, build_tts, tts_section
 
 if TYPE_CHECKING:
-    from speech_to_speech.s2s_pipeline import ParsedArguments
+    from speech_to_speech.settings import Settings
 
 RATE = 16000
 SENTENCE = "The quick brown fox jumps over the lazy dog."
@@ -68,11 +68,9 @@ def _timed(work: Callable[[], tuple[bool, str]], api_key: str) -> Result:
     return {"ok": ok, "ms": round((time.perf_counter() - start) * 1000), "detail": detail[:300]}
 
 
-def _llm(args: ParsedArguments) -> Result:
-    settings = args.responses_api_language_model_handler_kwargs
-
+def _llm(settings: Settings) -> Result:
     def work() -> tuple[bool, str]:
-        handler: Any = get_llm_handler(args.module_kwargs, Event(), Queue(), Queue(), settings)
+        handler: Any = build_llm(settings, Event(), Queue(), Queue())
         client = handler.client.with_options(max_retries=0, timeout=LLM_TIMEOUT_S)
         question = [{"type": "input_text", "text": "This is a connection test. Reply with one word: ready"}]
         answer = client.responses.create(
@@ -81,28 +79,14 @@ def _llm(args: ParsedArguments) -> Result:
         text = " ".join((answer.output_text or "").split())
         return bool(text), f"Answered: {text[:100]}" if text else "It answered without any text."
 
-    return _timed(work, vars(settings)["api_key"])
+    return _timed(work, settings.llm.api_key or "")
 
 
-def _tts(args: ParsedArguments) -> tuple[Result, np.ndarray]:
+def _tts(settings: Settings) -> tuple[Result, np.ndarray]:
     sound: list[np.ndarray] = []
-    settings = {
-        "openai-remote": args.remote_openai_tts_handler_kwargs,
-        "minimax": args.minimax_tts_handler_kwargs,
-        "elevenlabs": args.elevenlabs_tts_handler_kwargs,
-    }
 
     def work() -> tuple[bool, str]:
-        handler: Any = get_tts_handler(
-            args.module_kwargs,
-            Event(),
-            Queue(),
-            Queue(),
-            Event(),
-            args.remote_openai_tts_handler_kwargs,
-            args.elevenlabs_tts_handler_kwargs,
-            args.minimax_tts_handler_kwargs,
-        )
+        handler: Any = build_tts(settings, Event(), Queue(), Queue(), Event())
         try:
             with _warnings() as said:
                 sound.extend(c for c in handler.process(TTSInput(text=SENTENCE)) if isinstance(c, np.ndarray))
@@ -113,16 +97,15 @@ def _tts(args: ParsedArguments) -> tuple[Result, np.ndarray]:
             return False, said[-1] if said else "No sound came back."
         return True, f"Made {seconds:.1f} seconds of speech."
 
-    result = _timed(work, vars(settings[args.module_kwargs.tts or ""])["api_key"])
+    result = _timed(work, tts_section(settings).api_key)
     return result, np.concatenate(sound) if sound else np.zeros(0, np.int16)
 
 
-def _stt(args: ParsedArguments, speech: np.ndarray | None = None) -> Result:
-    settings = args.remote_openai_stt_handler_kwargs
+def _stt(settings: Settings, speech: np.ndarray | None = None) -> Result:
     audio = np.zeros(RATE, np.float32) if speech is None else speech.astype(np.float32) / 32768
 
     def work() -> tuple[bool, str]:
-        handler: Any = get_stt_handler(args.module_kwargs, Event(), Queue(), Queue(), settings)
+        handler: Any = build_stt(settings, Event(), Queue(), Queue())
         try:
             with _warnings() as said:
                 heard = [
@@ -136,19 +119,19 @@ def _stt(args: ParsedArguments, speech: np.ndarray | None = None) -> Result:
             return True, "It answered. Test a model to hear what it understands."
         return bool(heard[0].text), f"Heard: {heard[0].text}" if heard[0].text else "It heard no words in clear speech."
 
-    return _timed(work, vars(settings)["api_key"])
+    return _timed(work, settings.stt.api_key)
 
 
-def test_model(models: ModelCatalog, name: str, base: ParsedArguments) -> dict[str, Any]:
+def test_model(models: ModelCatalog, name: str, base: Settings) -> dict[str, Any]:
     """All three services: the voice says a sentence, and speech-to-text has to understand it."""
-    args = models.apply(name, base)
-    tts, speech = _tts(args)
+    settings = models.apply(name, base)
+    tts, speech = _tts(settings)
     # Without speech there's still something to learn about speech-to-text.
-    results = {"llm": _llm(args), "stt": _stt(args, speech if tts["ok"] else None), "tts": tts}
+    results = {"llm": _llm(settings), "stt": _stt(settings, speech if tts["ok"] else None), "tts": tts}
     return {"ok": all(r["ok"] for r in results.values()), **results}
 
 
-def test_connection(connection: Any, base: ParsedArguments, voice: str) -> Result:
+def test_connection(connection: Any, base: Settings, voice: str) -> Result:
     """One service. The other two are placeholders that are never contacted."""
     nowhere = "http://unused.invalid"
     connections: dict[str, Any] = {
@@ -159,5 +142,5 @@ def test_connection(connection: Any, base: ParsedArguments, voice: str) -> Resul
     role = {"openai-stt": "stt", "hermes": "llm", "openai-llm": "llm"}.get(connection.type, "tts")
     connections[role] = connection
     models = {"test": Model(llm="llm", stt="stt", tts="tts", voice=voice)}
-    args = ModelCatalog(connections, models, []).apply("test", base)
-    return _tts(args)[0] if role == "tts" else _llm(args) if role == "llm" else _stt(args)
+    settings = ModelCatalog(connections, models, []).apply("test", base)
+    return _tts(settings)[0] if role == "tts" else _llm(settings) if role == "llm" else _stt(settings)

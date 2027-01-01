@@ -126,7 +126,7 @@ def create_management_app(
         speakers = factory.speaker_args
         if factory.speaker_client is not None:
             try:
-                answer = httpx.get(speakers.speaker_id_base_url.rstrip("/") + "/healthz", timeout=3)
+                answer = httpx.get(speakers.base_url.rstrip("/") + "/healthz", timeout=3)
                 ok, detail = answer.is_success, "It answers" if answer.is_success else f"Error {answer.status_code}"
             except httpx.HTTPError:
                 ok, detail = False, "It can't be reached"
@@ -212,14 +212,14 @@ def create_management_app(
         voice = fields.get("voice") or voice
         if connection.type in ("openai-tts", "minimax", "elevenlabs") and not (voice and isinstance(voice, str)):
             raise Problem("voice", "Say which voice to test, as no model uses this connection yet.")
-        return one_test(lambda: probe.test_connection(connection, factory.args, voice or "unused"))
+        return one_test(lambda: probe.test_connection(connection, factory.settings, voice or "unused"))
 
     @app.post(BASE + "/models/{item_id}/test")
     def test_model(item_id: str) -> Any:
         from speech_to_speech.management import probe
 
         name = store.get(MODEL, item_id)["name"]
-        return one_test(lambda: probe.test_model(store.snapshot(), name, factory.args))
+        return one_test(lambda: probe.test_model(store.snapshot(), name, factory.settings))
 
     # ── Sessions ─────────────────────────────────────────────────────
 

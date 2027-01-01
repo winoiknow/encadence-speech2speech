@@ -35,34 +35,16 @@ def _run_installed_cli_help() -> None:
 
 
 def _validate_package_defaults() -> None:
-    from speech_to_speech.arguments_classes.module_arguments import ModuleArguments
+    from speech_to_speech.settings import read_settings
 
-    module_args = ModuleArguments()
-    assert module_args.mode == "realtime", module_args.mode
-    assert module_args.stt == "openai-remote", module_args.stt
-    assert module_args.llm_backend == "responses-api", module_args.llm_backend
-    assert module_args.tts == "openai-remote", module_args.tts
-    assert module_args.host == "0.0.0.0", module_args.host
-    assert module_args.port == 8765, module_args.port
-
-
-def _validate_pipeline_startup_primitives() -> None:
-    from speech_to_speech.s2s_pipeline import initialize_queues_and_events
-
-    queues_and_events = initialize_queues_and_events()
-    expected_keys = {
-        "recv_audio_chunks_queue",
-        "send_audio_chunks_queue",
-        "spoken_prompt_queue",
-        "stt_output_queue",
-        "text_prompt_queue",
-        "lm_response_queue",
-        "lm_processed_queue",
-        "text_output_queue",
-    }
-    missing_keys = expected_keys.difference(queues_and_events)
-    if missing_keys:
-        raise RuntimeError(f"Pipeline startup primitives are missing: {', '.join(sorted(missing_keys))}")
+    server = read_settings([]).server
+    assert (server.mode, server.stt, server.llm_backend, server.tts) == (
+        "realtime",
+        "openai-remote",
+        "responses-api",
+        "openai-remote",
+    )
+    assert (server.host, server.port) == ("0.0.0.0", 8765)
 
 
 def _validate_default_handler_imports() -> None:
@@ -100,7 +82,6 @@ def main() -> None:
     _require_modules(required_modules)
     _run_installed_cli_help()
     _validate_package_defaults()
-    _validate_pipeline_startup_primitives()
     _validate_default_handler_imports()
     _validate_realtime_websocket_support()
     print("speech-to-speech installed package smoke test passed")

@@ -11,11 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from speech_to_speech import s2s_pipeline
 from speech_to_speech.api.openai_realtime.service import RealtimeService
 from speech_to_speech.api.openai_realtime.websocket_router import create_app
 from speech_to_speech.model_catalog import ModelsFileError, load_catalog
 from speech_to_speech.pipeline.messages import SpeakerCorrection, SpeakerLabel, SpeakerSpan, TTSInput
+from speech_to_speech.settings import read_settings
 from speech_to_speech.speaker_id.allowed_speakers import AllowedSpeakers
 from speech_to_speech.TTS.remote_openai_tts_handler import RemoteOpenAITTSHandler
 from tests.openai_realtime.conftest import IndependentSessionStubFactory
@@ -52,15 +52,7 @@ def base(monkeypatch):
         monkeypatch.setenv(name, "from-env")
     monkeypatch.setenv("MINIMAX_GROUP_ID", "from-env")
     monkeypatch.setattr("sys.argv", ["s2s", "--responses_api_api_key", "from-env", "--tts", "minimax"])
-    args = s2s_pipeline.parse_arguments()
-    s2s_pipeline.prepare_all_args(
-        args.module_kwargs,
-        args.responses_api_language_model_handler_kwargs,
-        args.remote_openai_stt_handler_kwargs,
-        args.remote_openai_tts_handler_kwargs,
-        args.elevenlabs_tts_handler_kwargs,
-        args.minimax_tts_handler_kwargs,
-    )
+    args = read_settings()
     return args
 
 
@@ -73,35 +65,35 @@ def test_each_model_gets_its_own_services(tmp_path, base):
     catalog = _load(tmp_path)
     sky, home, loud = (catalog.apply(n, base) for n in ("skylar", "home", "loud"))
 
-    llm = sky.responses_api_language_model_handler_kwargs
+    llm = sky.llm
     assert (llm.base_url, llm.api_key, llm.backend_hermes) == ("http://hermes/p/skylar/v1", "k-skylar", True)
-    tts = sky.minimax_tts_handler_kwargs
-    assert (sky.module_kwargs.tts, tts.api_key, tts.voice_id, tts.timeout) == ("minimax", "k-mini", "minnie", 7)
+    tts = sky.minimax
+    assert (sky.server.tts, tts.api_key, tts.voice_id, tts.timeout) == ("minimax", "k-mini", "minnie", 7)
 
-    llm = home.responses_api_language_model_handler_kwargs
+    llm = home.llm
     assert (llm.model_name, llm.backend_hermes, llm.stream_batch_sentences) == ("qwen", False, 1)
-    tts = home.remote_openai_tts_handler_kwargs
-    assert (home.module_kwargs.tts, tts.base_url, tts.api_key) == ("openai-remote", "http://omni:8008", "k-omni")
+    tts = home.openai_tts
+    assert (home.server.tts, tts.base_url, tts.api_key) == ("openai-remote", "http://omni:8008", "k-omni")
     assert (tts.voice, tts.speed, tts.path) == ("stephen", 1.1, "/v1/audio/speech")
-    assert home.remote_openai_stt_handler_kwargs.base_url == "http://stt"  # the handler adds /v1
-    assert loud.elevenlabs_tts_handler_kwargs.api_key == "k-eleven"
+    assert home.stt.base_url == "http://stt"  # the handler adds /v1
+    assert loud.elevenlabs.api_key == "k-eleven"
     # The server's own settings are untouched.
-    assert base.module_kwargs.tts == "minimax"
-    assert base.minimax_tts_handler_kwargs.api_key == "from-env"
+    assert base.server.tts == "minimax"
+    assert base.minimax.api_key == "from-env"
 
 
 def test_nothing_is_borrowed_from_the_environment(tmp_path, base):
     catalog = _load(tmp_path)
-    assert catalog.apply("home", base).responses_api_language_model_handler_kwargs.api_key == "sk-unused"
-    assert catalog.apply("skylar", base).minimax_tts_handler_kwargs.group_id == ""
+    assert catalog.apply("home", base).llm.api_key == "sk-unused"
+    assert catalog.apply("skylar", base).minimax.group_id == ""
 
 
 def test_models_share_a_connections_limit(tmp_path, base):
     catalog = _load(tmp_path)
-    first = catalog.apply("home", base).remote_openai_tts_handler_kwargs.limiter
-    assert first is catalog.apply("home", base).remote_openai_tts_handler_kwargs.limiter
+    first = catalog.apply("home", base).openai_tts.limiter
+    assert first is catalog.apply("home", base).openai_tts.limiter
     assert (first.limit, first.wait_s) == (2, 3)
-    assert first is not catalog.apply("home", base).remote_openai_stt_handler_kwargs.limiter
+    assert first is not catalog.apply("home", base).stt.limiter
 
 
 def test_each_llm_is_warmed_once(tmp_path):
@@ -111,7 +103,7 @@ def test_each_llm_is_warmed_once(tmp_path):
 def test_variables_come_from_the_environment(tmp_path, monkeypatch, base):
     monkeypatch.setenv("OMNI_KEY", "from-dotenv")
     catalog = _load(tmp_path, FILE.replace("k-omni", '"${OMNI_KEY}"'))
-    assert catalog.apply("home", base).remote_openai_tts_handler_kwargs.api_key == "from-dotenv"
+    assert catalog.apply("home", base).openai_tts.api_key == "from-dotenv"
 
 
 @pytest.mark.parametrize(

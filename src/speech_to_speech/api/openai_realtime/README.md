@@ -19,7 +19,7 @@ flowchart LR
         STT["STT"]
         TN["TranscriptionNotifier"]
         LLM["LLM"]
-        Proc["LMOutputProcessor"]
+        Proc["ReplyRouter"]
         TTS["TTS"]
     end
 
@@ -45,7 +45,7 @@ flowchart LR
 1. **Inbound audio**: Client sends `input_audio_buffer.append` with base64 PCM. `RealtimeService` decodes, resamples to 16 kHz, splits into 512-sample chunks, and puts them on the `recv_audio_chunks_queue` for VAD.
 2. **Speech detection**: VAD detects speech boundaries and emits `speech_started` / `speech_stopped` events on the `text_output_queue`. Full utterance audio goes to STT.
 3. **Transcription**: STT output passes through `TranscriptionNotifier`, which taps the transcript for `transcription.delta` / `transcription.completed` events before forwarding to the LLM.
-4. **Generation**: The LLM generates text (and optional tool calls). `LMOutputProcessor` splits the output: clean text goes to TTS, and `assistant_text` + tool call dicts go to the `text_output_queue`.
+4. **Generation**: The LLM generates text (and optional tool calls). `ReplyRouter` splits the output: clean text goes to TTS, and `assistant_text` + tool call dicts go to the `text_output_queue`.
 5. **Outbound audio**: TTS writes PCM chunks to `send_audio_chunks_queue`. The router's async `_send_loop` drains both queues, encoding PCM as `response.output_audio.delta` events and translating internal messages into protocol events.
 6. **Session config**: `session.update` events deep-merge into `RuntimeConfig`, which is a shared Pydantic model read by VAD (turn detection thresholds), LLM (instructions, tools), and TTS (voice) at processing time.
 
@@ -107,7 +107,7 @@ Tools are passed natively as the `tools=` parameter to `client.responses.create`
 
 ### Common output path
 
-Both handlers yield `(text, language_code, tools)` tuples. `LMOutputProcessor` forwards clean text to TTS and puts `{"type": "assistant_text", "text": ..., "tools": [...]}` on the `text_output_queue`. The router's `_send_loop` translates these into:
+Both handlers yield `(text, language_code, tools)` tuples. `ReplyRouter` forwards clean text to TTS and puts `{"type": "assistant_text", "text": ..., "tools": [...]}` on the `text_output_queue`. The router's `_send_loop` translates these into:
 - `response.output_audio_transcript.done` for the text
 - `response.function_call_arguments.done` for each tool call
 
