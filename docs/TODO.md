@@ -4,6 +4,9 @@ Scoped work items captured 2026-06-11. s2s is a client-agnostic realtime backend
 for any project that can use a realtime pipeline with the LLM as the local agent
 (smart speaker, Matrix/Element Call voice client, …) — AVA is just one client.
 
+Replacing the original project's code with our own has its own page: [OWN_CODE_PLAN.md](OWN_CODE_PLAN.md) (paused after
+step 2).
+
 ---
 
 ## 1. ✅ DONE (2026-06-12) — Emit a progress / keepalive event during the silent "thinking" gap
