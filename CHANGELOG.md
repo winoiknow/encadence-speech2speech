@@ -4,7 +4,9 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
-## [Unreleased]
+## [0.10.0] — 2026-12-31
+
+Nothing has to be changed to upgrade.
 
 ### Removed
 
