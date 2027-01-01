@@ -50,7 +50,7 @@ class SileroOnnxVAD:
         self._rate = 0
 
     def __call__(self, x: Any, sampling_rate: int) -> np.float32:
-        """Speech probability for one window (array or CPU tensor, float32 mono)."""
+        """Speech probability for one window (float32 mono)."""
         if sampling_rate not in _WINDOWS:
             raise ValueError(f"Silero VAD supports {sorted(_WINDOWS)} Hz, got {sampling_rate}")
         window, context = _WINDOWS[sampling_rate]

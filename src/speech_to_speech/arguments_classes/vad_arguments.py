@@ -7,6 +7,9 @@
 import os
 from dataclasses import dataclass, field
 
+# Still accepted so that existing start commands keep working, but they do nothing.
+UNUSED_VAD_OPTIONS = ("audio_enhancement", "enable_realtime_transcription", "realtime_processing_pause")
+
 
 @dataclass
 class VADHandlerArguments:
@@ -48,19 +51,15 @@ class VADHandlerArguments:
     )
     audio_enhancement: bool = field(
         default=False,
-        metadata={
-            "help": "improves sound quality by applying techniques like noise reduction, equalization, and echo cancellation. Default is False."
-        },
+        metadata={"help": "Does nothing anymore."},
     )
     enable_realtime_transcription: bool = field(
         default=False,
-        metadata={"help": "Enable progressive audio release for live transcription during speech. Default is False."},
+        metadata={"help": "Does nothing anymore."},
     )
     realtime_processing_pause: float = field(
         default=0.2,
-        metadata={
-            "help": "Interval (in seconds) for releasing progressive audio chunks during speech. Default is 0.2s."
-        },
+        metadata={"help": "Does nothing anymore."},
     )
     input_rms_gate: float = field(
         default_factory=lambda: float(os.environ.get("VAD_INPUT_RMS_GATE", "100")),

@@ -20,7 +20,6 @@ from types import FrameType
 from typing import Any
 
 import nltk
-import torch
 from rich.console import Console
 from transformers import HfArgumentParser
 
@@ -137,10 +136,6 @@ def setup_logger(log_level: str) -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
     logger = logging.getLogger(__name__)
-
-    # torch compile logs
-    if log_level == "debug":
-        torch._logging.set_logs(graph_breaks=True, recompiles=True, cudagraphs=True)
 
 
 def prepare_all_args(

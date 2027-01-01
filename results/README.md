@@ -41,8 +41,7 @@ in the package, so the Docker build no longer needs `git` or a model download fo
 Over 1,875 windows at each of 8 and 16 kHz, scores differed by at most 0.000003 and no
 speech/silence decision changed.
 
-`torch` is still a dependency: it holds audio buffers, and `transformers` is still used. Memory use
-is therefore about the same.
+At the time `torch` stayed a dependency for holding audio buffers. Speech detection no longer needs it.
 
 Code: `VAD/silero_onnx.py`.
 

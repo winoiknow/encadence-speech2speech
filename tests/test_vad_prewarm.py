@@ -15,8 +15,7 @@ from speech_to_speech.pipeline.session_pipeline import HandlerFactory
 
 
 class _StubModel:
-    """Minimal stand-in for the Silero model: VADIterator only calls
-    reset_states() at construction; the handler never calls it directly."""
+    """Minimal stand-in for the Silero model. Only reset_states() is called at construction."""
 
     def __init__(self) -> None:
         self.reset_calls = 0
@@ -27,15 +26,15 @@ class _StubModel:
 
 def test_handler_uses_injected_model_without_loading(monkeypatch):
     """An injected vad_model is used as-is; no model is loaded."""
-    from speech_to_speech.VAD import vad_handler as vh
+    from speech_to_speech.VAD import speech_detector as sd
 
     def _boom(*a, **k):  # would fire only if the inject path fell through to load
         raise AssertionError("Silero must not load when vad_model is injected")
 
-    monkeypatch.setattr(vh, "SileroOnnxVAD", _boom)
+    monkeypatch.setattr(sd, "SileroOnnxVAD", _boom)
 
     stub = _StubModel()
-    handler = vh.VADHandler(
+    handler = sd.SpeechDetector(
         ThreadingEvent(),
         queue_in=Queue(),
         queue_out=Queue(),
@@ -43,19 +42,18 @@ def test_handler_uses_injected_model_without_loading(monkeypatch):
         setup_kwargs={"vad_model": stub},
     )
     assert handler.model is stub
-    # VADIterator.__init__ resets the model exactly once on construction.
     assert stub.reset_calls == 1
 
 
 def test_vad_uses_injected_turn_detector(monkeypatch):
     """When TURN_DETECTION=smart_turn and a shared detector is injected, the
     handler uses it as-is and never constructs/loads its own ONNX session."""
-    from speech_to_speech.VAD import vad_handler as vh
+    from speech_to_speech.VAD import speech_detector as sd
 
     def _no_load(*a, **k):
         raise AssertionError("Silero must not load when a vad_model is injected")
 
-    monkeypatch.setattr(vh, "SileroOnnxVAD", _no_load)
+    monkeypatch.setattr(sd, "SileroOnnxVAD", _no_load)
 
     class _Detector:
         available = True
@@ -65,7 +63,7 @@ def test_vad_uses_injected_turn_detector(monkeypatch):
             pass
 
     shared = _Detector()
-    handler = vh.VADHandler(
+    handler = sd.SpeechDetector(
         ThreadingEvent(),
         queue_in=Queue(),
         queue_out=Queue(),

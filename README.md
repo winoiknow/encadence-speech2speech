@@ -262,7 +262,7 @@ src/speech_to_speech/
   STT/                   remote_openai_stt_handler.py (+ transcription_notifier)
   TTS/                   remote_openai / elevenlabs / minimax handlers
   LLM/                   responses_api_language_model.py (+ chat, tools, processor)
-  VAD/                   silero VAD + Smart Turn v3
+  VAD/                   silero VAD + Smart Turn v3, see docs/SPEECH_DETECTION.md
   audio/                 echo_canceller.py (AEC3 / speex)
   speaker_id/            remote_speaker_client.py (identify + diarize)
   arguments_classes/     remote handler + module/VAD/speaker-id arg dataclasses

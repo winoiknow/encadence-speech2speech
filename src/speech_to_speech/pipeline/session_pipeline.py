@@ -24,6 +24,7 @@ from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
 
 from speech_to_speech.arguments_classes.speaker_id_arguments import SpeakerIdHandlerArguments
+from speech_to_speech.arguments_classes.vad_arguments import UNUSED_VAD_OPTIONS
 from speech_to_speech.audio.echo_canceller import EchoCanceller
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.control import SESSION_END
@@ -48,7 +49,7 @@ from speech_to_speech.s2s_pipeline import (
 from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
 from speech_to_speech.utils.thread_manager import ThreadManager
 from speech_to_speech.utils.utils import short_sid
-from speech_to_speech.VAD.vad_handler import VADHandler
+from speech_to_speech.VAD.speech_detector import SpeechDetector
 
 if TYPE_CHECKING:
     from speech_to_speech.management.api import Management
@@ -379,11 +380,7 @@ class HandlerFactory:
         ):
             vars(kw)["cancel_scope"] = cancel_scope
 
-        if module_kwargs.enable_live_transcription:
-            args.vad_handler_kwargs.enable_realtime_transcription = True
-            args.vad_handler_kwargs.realtime_processing_pause = module_kwargs.live_transcription_update_interval
-
-        vad = VADHandler(
+        vad = SpeechDetector(
             stop_event,
             queue_in=recv_audio_chunks_queue,
             queue_out=spoken_prompt_queue,
@@ -392,7 +389,7 @@ class HandlerFactory:
             # VAD model is never persisted onto the template for the next session.
             # turn_detector is the shared (stateless) Smart Turn instance, if warmed.
             setup_kwargs={
-                **vars(args.vad_handler_kwargs),
+                **{k: v for k, v in vars(args.vad_handler_kwargs).items() if k not in UNUSED_VAD_OPTIONS},
                 "vad_model": self._new_vad_model(),
                 "turn_detector": self._smart_turn,
             },

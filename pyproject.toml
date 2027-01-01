@@ -38,8 +38,6 @@ dependencies = [
     "pyyaml>=6.0",
     "rich>=13.0",
     "scipy>=1.10.0",
-    "torch>=2.4.0",
-    "torchaudio>=2.4.0",
     "transformers>=4.57.0",
     "uvicorn>=0.30.0",
     "websockets>=12.0",
@@ -66,6 +64,7 @@ dev = [
     "python-multipart>=0.0.9",
     "soundfile>=0.12.0",
     "scipy>=1.10.0",
+    "torch>=2.4.0",
 ]
 
 [tool.pytest.ini_options]
