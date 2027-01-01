@@ -17,12 +17,20 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 - **Speech detection is rewritten** as our own code, after a description of how it works: `docs/SPEECH_DETECTION.md`.
   Settings and behavior stay the same. Handler threads are now called `SpeechDetector-…` in the log.
+- **Settings, voice instructions, conversation summaries and the cleanup of spoken text are rewritten** as our own code,
+  after a description of how they work: `docs/SETTINGS_AND_PROMPTS.md`. Every start option, variable and default stays
+  the same.
+- **The voice instructions have new wording.** They ask for the same way of speaking as before, but no
+  longer limit a reply to one tool.
+- A wrong setting stops the start with one line that names it, and `--help` shows options by topic.
 - **The server no longer needs PyTorch**, which makes its image smaller and its memory use lower. speaker-id still does.
 - `--audio_enhancement` and the options for partial transcriptions are accepted but do nothing. They had no effect in this
   build before either.
 
 ### Fixed
 
+- Hindi lost its vowel signs before it was spoken, and Chinese, Japanese, Hindi and Arabic their punctuation.
+- When a conversation summary failed, the model's answer could appear in the log.
 - With Smart Turn, a turn that was on hold could wait forever if a sound too short or too long to be speech followed.
 
 ### Added

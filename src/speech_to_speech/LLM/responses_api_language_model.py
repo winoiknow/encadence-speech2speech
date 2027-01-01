@@ -42,8 +42,8 @@ from speech_to_speech.LLM.chat import (
     make_system_message,
     make_user_message,
 )
-from speech_to_speech.LLM.compaction_prompt import CompactGenerateFn, build_compactor
-from speech_to_speech.LLM.utils import remove_unspeechable, resolve_auto_language
+from speech_to_speech.LLM.history_summary import AskModel, build_summarizer
+from speech_to_speech.LLM.spoken_text import for_speech, spoken_language
 from speech_to_speech.LLM.voice_prompt import build_voice_system_prompt
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import LLMIn, LLMOut
@@ -173,7 +173,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         )
         # Hermes compacts the history it keeps; ours is not sent, so do not summarize it.
         self.compactor = (
-            build_compactor(self._build_compaction_generate_fn())
+            build_summarizer(self._build_compaction_generate_fn())
             if compact_history and not self.backend_hermes
             else None
         )
@@ -214,7 +214,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         end = time.time()
         logger.info(f"{self.__class__.__name__}:  warmed up! time: {(end - start):.3f} s")
 
-    def _build_compaction_generate_fn(self) -> CompactGenerateFn:
+    def _build_compaction_generate_fn(self) -> AskModel:
         """Return a generate fn that calls the Responses API for compaction."""
         client = self.client
         model_name = self.model_name
@@ -366,7 +366,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                         break
                     delta = _text_delta(raw_event)
                     if delta:
-                        new_text = remove_unspeechable(delta)
+                        new_text = for_speech(delta)
                         clean_text += new_text
                         printable_text += new_text
                         sentences = sent_tokenize(printable_text)
@@ -481,7 +481,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                             )
                             for chunk in message.content or []:
                                 if chunk.type == "output_text":
-                                    clean_text += remove_unspeechable(chunk.text)
+                                    clean_text += for_speech(chunk.text)
                         else:
                             logger.warning(f"Not supported message type: {message.type}")
                     logger.debug(f"Clean text: {clean_text}")
@@ -560,7 +560,7 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
             response.tool_choice if response and response.tool_choice else runtime_config.session.tool_choice
         )
         self._apply_config(active_chat, instructions)
-        language_code, lang_name = resolve_auto_language(language_code)
+        language_code, lang_name = spoken_language(language_code)
         if lang_name and self.enable_lang_prompt:
             active_chat.add_item(make_user_message(f"Please reply to my message in {lang_name}."))
 

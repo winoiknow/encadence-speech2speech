@@ -62,7 +62,7 @@ def store(tmp_path):
 @pytest.fixture
 def api(store):
     service = RealtimeService()
-    factory = SimpleNamespace(speaker_args=None, speaker_client=None, args=None)
+    factory = SimpleNamespace(speaker_args=None, speaker_client=None, settings=None)
     app = create_management_app(store, KEY, service, factory, 4)
     headers = {"Authorization": f"Bearer {KEY}", "Acting-Person": "admin-1"}
     client = TestClient(app, base_url="http://test/manage/v1/", headers=headers, raise_server_exceptions=False)
@@ -97,8 +97,8 @@ def test_the_models_file_moves_into_the_database(tmp_path, base):  # noqa: F811
     for token, models in ((SECRET, ("skylar", "home")), (OTHER, ("home",))):
         assert after.authenticate(token).models == models == before.authenticate(token).models
     for name in before.model_names:
-        for part in ("responses_api_language_model", "remote_openai_stt", "remote_openai_tts", "minimax_tts"):
-            old, new = (vars(getattr(c.apply(name, base), f"{part}_handler_kwargs")) for c in (before, after))
+        for part in ("llm", "stt", "openai_tts", "minimax"):
+            old, new = (vars(getattr(c.apply(name, base), part)) for c in (before, after))
             assert {k: v for k, v in old.items() if k != "limiter"} == {k: v for k, v in new.items() if k != "limiter"}
     store.close()
 
@@ -198,7 +198,7 @@ def test_a_new_model_from_nothing(tmp_path, base):  # noqa: F811
     assert (key["name"], key["last_used"], len(token)) == ("Ana's phone", None, 43)
     snapshot = store.snapshot()
     assert snapshot.authenticate(token).choose(None) == "ana"
-    assert snapshot.apply("ana", base).minimax_tts_handler_kwargs.api_key == "k-voice"
+    assert snapshot.apply("ana", base).minimax.api_key == "k-voice"
     store.close()
 
 
@@ -253,7 +253,7 @@ def test_a_saved_api_key_cant_be_sent_elsewhere(api, store, base):  # noqa: F811
     assert _error(api.patch(path, json={"revision": 1, "url": "http://evil"})) == (400, "invalid", "api_key")
     assert _error(api.patch(path, json={"revision": 1, "type": "minimax"})) == (400, "invalid", "type")
     assert api.patch(path, json={"revision": 1, "timeout_s": 5}).json()["has_api_key"] is True
-    kwargs = store.snapshot().apply("home", base).remote_openai_tts_handler_kwargs
+    kwargs = store.snapshot().apply("home", base).openai_tts
     assert (kwargs.api_key, kwargs.timeout) == ("k-omni", 5)
     moved = api.patch(path, json={"revision": 2, "url": "http://new", "api_key": None}).json()
     assert (moved["url"], moved["has_api_key"]) == ("http://new", False)
@@ -321,7 +321,7 @@ def test_changes_at_the_same_time(api):
 
 def test_a_limit_survives_changes_elsewhere(store, base):  # noqa: F811
     def limiter():
-        return store.snapshot().apply("home", base).remote_openai_tts_handler_kwargs.limiter
+        return store.snapshot().apply("home", base).openai_tts.limiter
 
     first = limiter()
     omni = next(c for c in store.listing("connection") if c["name"] == "omni")

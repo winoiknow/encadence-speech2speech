@@ -10,7 +10,7 @@ import pytest
 from openai.types.responses import ResponseFunctionToolCall
 
 from speech_to_speech import debug
-from speech_to_speech.LLM.lm_output_processor import LMOutputProcessor
+from speech_to_speech.LLM.reply_router import ReplyRouter
 from speech_to_speech.pipeline.messages import LLMResponseChunk, Transcription, TTSInput, VADAudio
 from speech_to_speech.STT.remote_openai_stt_handler import RemoteOpenAISTTHandler
 from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
@@ -38,8 +38,8 @@ def _run_turn():
     notifier.setup(text_output_queue=Queue())
     list(notifier.process(Transcription(text=WORDS, language_code="en")))
 
-    processor = object.__new__(LMOutputProcessor)
-    processor.setup(text_output_queue=Queue())
+    processor = object.__new__(ReplyRouter)
+    processor.setup(to_client=Queue())
     tool = ResponseFunctionToolCall(type="function_call", name="lookup", call_id="c1", arguments="{}")
     list(processor.process(LLMResponseChunk(text=WORDS, tools=[tool])))
 

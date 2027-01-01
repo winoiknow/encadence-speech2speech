@@ -11,7 +11,6 @@ there is one model, from the environment.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import hmac
 import json
@@ -19,7 +18,7 @@ import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, Protocol, Union
 
@@ -31,7 +30,7 @@ from speech_to_speech.speaker_id.allowed_speakers import AllowedSpeakers
 from speech_to_speech.utils.concurrency import DEFAULT_WAIT_S, ConcurrencyLimiter
 
 if TYPE_CHECKING:
-    from speech_to_speech.s2s_pipeline import ParsedArguments
+    from speech_to_speech.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -296,18 +295,18 @@ class ModelCatalog:
             return client
         return AllowedSpeakers(client, allowed) if allowed else None
 
-    def apply(self, model_name: str, base: ParsedArguments) -> ParsedArguments:
+    def apply(self, model_name: str, base: Settings) -> Settings:
         """A copy of the server's settings with this model's services filled in.
 
         Addresses, keys and service models always come from the file. Nothing falls back
         to the environment, where it could send one service's key to another.
         """
-        args = type(base)(**{f.name: copy.copy(getattr(base, f.name)) for f in fields(base)})
+        settings = base.copy()
         model = self._models[model_name]
 
         stt: Any = self._connections[model.stt]
         self._fill(
-            args.remote_openai_stt_handler_kwargs,
+            settings.stt,
             model.stt,
             stt,
             base_url=_without_v1(stt.url),
@@ -317,7 +316,7 @@ class ModelCatalog:
 
         llm: Any = self._connections[model.llm]
         self._fill(
-            args.responses_api_language_model_handler_kwargs,
+            settings.llm,
             model.llm,
             llm,
             timeout_field="request_timeout_s",
@@ -327,13 +326,13 @@ class ModelCatalog:
             warm_up=False,  # done once at startup, see HandlerFactory.prewarm_models
         )
         if model.stream_batch_sentences is not None:
-            args.responses_api_language_model_handler_kwargs.stream_batch_sentences = model.stream_batch_sentences
+            settings.llm.stream_batch_sentences = model.stream_batch_sentences
 
         tts: Any = self._connections[model.tts]
         if tts.type == "openai-tts":
-            args.module_kwargs.tts = "openai-remote"
+            settings.server.tts = "openai-remote"
             self._fill(
-                args.remote_openai_tts_handler_kwargs,
+                settings.openai_tts,
                 model.tts,
                 tts,
                 base_url=_without_v1(tts.url),
@@ -344,9 +343,9 @@ class ModelCatalog:
                 speed=model.speed,
             )
         elif tts.type == "minimax":
-            args.module_kwargs.tts = "minimax"
+            settings.server.tts = "minimax"
             self._fill(
-                args.minimax_tts_handler_kwargs,
+                settings.minimax,
                 model.tts,
                 tts,
                 ws_url=tts.url,
@@ -356,9 +355,9 @@ class ModelCatalog:
                 speed=model.speed,
             )
         else:
-            args.module_kwargs.tts = "elevenlabs"
+            settings.server.tts = "elevenlabs"
             self._fill(
-                args.elevenlabs_tts_handler_kwargs,
+                settings.elevenlabs,
                 model.tts,
                 tts,
                 base_url=tts.url,
@@ -366,7 +365,7 @@ class ModelCatalog:
                 output_format=tts.output_format,
                 voice_id=model.voice,
             )
-        return args
+        return settings
 
     def _fill(
         self, kwargs: Any, name: str, connection: _Connection, *, timeout_field: str = "timeout", **values: Any

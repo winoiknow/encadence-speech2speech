@@ -261,12 +261,12 @@ src/speech_to_speech/
   pipeline/              SessionPipeline + HandlerFactory (per-connection isolation)
   STT/                   remote_openai_stt_handler.py (+ transcription_notifier)
   TTS/                   remote_openai / elevenlabs / minimax handlers
-  LLM/                   responses_api_language_model.py (+ chat, tools, processor)
+  LLM/                   responses_api_language_model.py (+ chat, prompts, spoken text, see docs/SETTINGS_AND_PROMPTS.md)
   VAD/                   silero VAD + Smart Turn v3, see docs/SPEECH_DETECTION.md
   audio/                 echo_canceller.py (AEC3 / speex)
   speaker_id/            remote_speaker_client.py (identify + diarize)
-  arguments_classes/     remote handler + module/VAD/speaker-id arg dataclasses
-  s2s_pipeline.py        CLI parse + remote handler dispatch + main()
+  settings.py            every setting: start option, variable, default
+  s2s_pipeline.py        main(): reads the settings and starts the server
 
 speaker-id/              bundled speaker-id microservice (app/ + Dockerfile), built via the speaker-id profile
 Dockerfile               CPU-only image (no CUDA, no model weights)

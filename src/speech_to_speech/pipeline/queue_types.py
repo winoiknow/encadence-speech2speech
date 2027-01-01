@@ -32,7 +32,7 @@ STTOutItem: TypeAlias = STTOut | PipelineInternalItem
 # Text prompts flowing into LLM.
 TextPromptItem: TypeAlias = LLMIn | PipelineInternalItem
 
-# LLM outputs flowing into LMOutputProcessor.
+# LLM outputs flowing into ReplyRouter.
 LMOutItem: TypeAlias = LLMOut | PipelineInternalItem
 
 # Inputs flowing into TTS.

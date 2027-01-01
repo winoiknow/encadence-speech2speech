@@ -8,7 +8,7 @@ import pytest
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputItemDoneEvent
 
 from speech_to_speech.api.openai_realtime.service import RealtimeService
-from speech_to_speech.LLM.lm_output_processor import LMOutputProcessor
+from speech_to_speech.LLM.reply_router import ReplyRouter
 from speech_to_speech.pipeline.messages import LLMResponseChunk
 from tests.test_responses_api_language_model import _make_handler, _make_request, _make_response, _make_stream
 
@@ -32,8 +32,8 @@ def test_llm_to_client_path_logs_only_tool_names(caplog, stream):
     else:
         result = _make_response([_tool_call()])
     handler.client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: result))
-    processor = object.__new__(LMOutputProcessor)
-    processor.setup(text_output_queue=Queue())
+    processor = object.__new__(ReplyRouter)
+    processor.setup(to_client=Queue())
 
     with caplog.at_level(logging.DEBUG):
         chunks = [c for c in handler.process(_make_request("Hi")) if isinstance(c, LLMResponseChunk)]

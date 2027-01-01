@@ -18,14 +18,13 @@ import copy
 import logging
 import os
 import time
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from queue import Queue
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
 
-from speech_to_speech.arguments_classes.speaker_id_arguments import SpeakerIdHandlerArguments
-from speech_to_speech.arguments_classes.vad_arguments import UNUSED_VAD_OPTIONS
 from speech_to_speech.audio.echo_canceller import EchoCanceller
+from speech_to_speech.LLM.reply_router import ReplyRouter
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.control import SESSION_END
 from speech_to_speech.pipeline.messages import PIPELINE_END
@@ -39,13 +38,8 @@ from speech_to_speech.pipeline.queue_types import (
     TTSInItem,
     VADOutItem,
 )
-from speech_to_speech.s2s_pipeline import (
-    ParsedArguments,
-    get_llm_handler,
-    get_stt_handler,
-    get_tts_handler,
-    initialize_queues_and_events,
-)
+from speech_to_speech.pipeline.services import build_llm, build_stt, build_tts, tts_section
+from speech_to_speech.settings import Settings
 from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
 from speech_to_speech.utils.thread_manager import ThreadManager
 from speech_to_speech.utils.utils import short_sid
@@ -81,15 +75,15 @@ _REMOTE_TTS = {"openai-remote", "elevenlabs", "minimax"}
 _REMOTE_LLM = {"responses-api"}
 
 
-def local_model_selected(module_kwargs: Any) -> str | None:
+def local_model_selected(server: Any) -> str | None:
     """Return a human description of the first in-process model selected, or None
     if STT, TTS and the LLM are all remote/cloud (i.e. multi-session is safe)."""
-    if module_kwargs.stt not in _REMOTE_STT:
-        return f"STT={module_kwargs.stt}"
-    if module_kwargs.tts not in _REMOTE_TTS:
-        return f"TTS={module_kwargs.tts}"
-    if module_kwargs.llm_backend not in _REMOTE_LLM:
-        return f"LLM={module_kwargs.llm_backend}"
+    if server.stt not in _REMOTE_STT:
+        return f"STT={server.stt}"
+    if server.tts not in _REMOTE_TTS:
+        return f"TTS={server.tts}"
+    if server.llm_backend not in _REMOTE_LLM:
+        return f"LLM={server.llm_backend}"
     return None
 
 
@@ -186,14 +180,14 @@ class HandlerFactory:
 
     ``build()`` produces a fully wired :class:`SessionPipeline`. In Phase A it is
     called exactly once; the per-session handler dispatchers it calls
-    (``get_stt_handler`` etc.) already take queues as parameters, so making them
+    (``build_stt`` etc.) already take queues as parameters, so making them
     callable per-session is plumbing, not logic.
     """
 
     def __init__(
-        self, args: ParsedArguments, catalog: CatalogSource | None = None, management: Management | None = None
+        self, settings: Settings, catalog: CatalogSource | None = None, management: Management | None = None
     ) -> None:
-        self.args = args
+        self.settings = settings
         self.catalog = catalog  # models file or database; None = only the model from the environment
         self.management = management
 
@@ -211,22 +205,22 @@ class HandlerFactory:
         # off by default. Built once and shared (read-only HTTP client) across
         # both the STT handler and the realtime service. Flag(s) off → None →
         # byte-for-byte today's pipeline.
-        self.speaker_args = SpeakerIdHandlerArguments()
+        self.speaker_args = settings.speaker
         self.speaker_client = None
-        if self.speaker_args.speaker_id_enabled or self.speaker_args.speaker_diarize_enabled:
+        if self.speaker_args.enabled or self.speaker_args.diarize_enabled:
             from speech_to_speech.speaker_id.remote_speaker_client import RemoteSpeakerClient
 
             self.speaker_client = RemoteSpeakerClient(
-                self.speaker_args.speaker_id_base_url,
-                self.speaker_args.speaker_id_api_key,
-                self.speaker_args.speaker_id_timeout,
-                diarize_timeout=self.speaker_args.speaker_diarize_timeout,
+                self.speaker_args.base_url,
+                self.speaker_args.api_key,
+                self.speaker_args.timeout,
+                diarize_timeout=self.speaker_args.diarize_timeout,
             )
             logger.info(
                 "Speaker-id client → %s (identify=%s, diarize=%s)",
-                self.speaker_args.speaker_id_base_url,
-                self.speaker_args.speaker_id_enabled,
-                self.speaker_args.speaker_diarize_enabled,
+                self.speaker_args.base_url,
+                self.speaker_args.enabled,
+                self.speaker_args.diarize_enabled,
             )
 
     def prewarm_vad(self) -> None:
@@ -261,7 +255,7 @@ class HandlerFactory:
         TURN_DETECTION=smart_turn) so per-connect builds don't pay the ONNX load.
         Inference is stateless and ONNX Runtime is thread-safe, so all sessions
         share the single instance. Best-effort: on failure sessions load their own."""
-        vk = vars(self.args.vad_handler_kwargs)
+        vk = vars(self.settings.speech)
         if (vk.get("turn_detection") or "vad").strip().lower() != "smart_turn":
             return
         try:
@@ -285,17 +279,11 @@ class HandlerFactory:
         pay the warmup round-trip (and reconnects skip it via the process-global
         guard in ResponsesApiModelHandler.warmup). Builds a throwaway handler purely
         to trigger that one-time warmup, then drops it. Best-effort."""
-        if self.args.module_kwargs.llm_backend != "responses-api":
+        if self.settings.server.llm_backend != "responses-api":
             return
         try:
             t0 = time.perf_counter()
-            handler = get_llm_handler(
-                self.args.module_kwargs,
-                Event(),
-                Queue(),
-                Queue(),
-                self.args.responses_api_language_model_handler_kwargs,
-            )
+            handler = build_llm(self.settings, Event(), Queue(), Queue())
             del handler  # only constructed to run its one-time warmup
             logger.info(
                 "Pre-warmed remote LLM in %.0f ms — session builds skip the warmup round-trip",
@@ -306,16 +294,10 @@ class HandlerFactory:
 
     def _warm_model(self, name: str) -> None:
         assert self.catalog is not None
-        args = self.catalog.snapshot().apply(name, self.args)
+        settings = self.catalog.snapshot().apply(name, self.settings)
         try:
             t0 = time.perf_counter()
-            handler: Any = get_llm_handler(
-                args.module_kwargs,
-                Event(),
-                Queue(),
-                Queue(),
-                args.responses_api_language_model_handler_kwargs,
-            )
+            handler: Any = build_llm(settings, Event(), Queue(), Queue())
             handler._do_warmup()
             logger.info("Model %s: LLM warmed up in %.0f ms", name, (time.perf_counter() - t0) * 1000)
         except Exception as e:
@@ -346,39 +328,30 @@ class HandlerFactory:
         """
         speaker_client = self.speaker_client
         if model_name is None:
-            args = ParsedArguments(**{f.name: copy.copy(getattr(self.args, f.name)) for f in fields(self.args)})
+            settings = self.settings.copy()
         else:
             assert self.catalog is not None
             models = models or self.catalog.snapshot()
-            args = models.apply(model_name, self.args)
+            settings = models.apply(model_name, self.settings)
             speaker_client = models.limit_speakers(model_name, speaker_client)
-        module_kwargs = args.module_kwargs
         speaker_args = self.speaker_args
 
-        qe = initialize_queues_and_events()
-        stop_event: Event = qe["stop_event"]
-        should_listen: Event = qe["should_listen"]
-        response_playing: Event = qe["response_playing"]
-        cancel_scope: CancelScope = qe["cancel_scope"]
-        recv_audio_chunks_queue: Queue[AudioInItem] = qe["recv_audio_chunks_queue"]
-        send_audio_chunks_queue: Queue[AudioOutItem] = qe["send_audio_chunks_queue"]
-        spoken_prompt_queue: Queue[VADOutItem] = qe["spoken_prompt_queue"]
-        stt_output_queue: Queue[STTOutItem] = qe["stt_output_queue"]
-        text_prompt_queue: Queue[TextPromptItem] = qe["text_prompt_queue"]
-        lm_response_queue: Queue[LMOutItem] = qe["lm_response_queue"]
-        lm_processed_queue: Queue[TTSInItem] = qe["lm_processed_queue"]
-        text_output_queue: Queue[TextEventItem] = qe["text_output_queue"]
+        stop_event, should_listen, response_playing = Event(), Event(), Event()
+        cancel_scope = CancelScope()
+        recv_audio_chunks_queue: Queue[AudioInItem] = Queue()
+        send_audio_chunks_queue: Queue[AudioOutItem] = Queue()
+        spoken_prompt_queue: Queue[VADOutItem] = Queue()
+        stt_output_queue: Queue[STTOutItem] = Queue()
+        text_prompt_queue: Queue[TextPromptItem] = Queue()
+        lm_response_queue: Queue[LMOutItem] = Queue()
+        lm_processed_queue: Queue[TTSInItem] = Queue()
+        text_output_queue: Queue[TextEventItem] = Queue()
 
         # Realtime arg wiring: each TTS/LM handler reads cancel_scope from its
         # setup_kwargs; the VAD emits protocol events onto text_output.
-        vars(args.vad_handler_kwargs)["text_output_queue"] = text_output_queue
-        for kw in (
-            args.responses_api_language_model_handler_kwargs,
-            args.remote_openai_tts_handler_kwargs,
-            args.elevenlabs_tts_handler_kwargs,
-            args.minimax_tts_handler_kwargs,
-        ):
-            vars(kw)["cancel_scope"] = cancel_scope
+        vars(settings.speech)["text_output_queue"] = text_output_queue
+        for section in (settings.llm, tts_section(settings)):
+            vars(section)["cancel_scope"] = cancel_scope
 
         vad = SpeechDetector(
             stop_event,
@@ -389,7 +362,7 @@ class HandlerFactory:
             # VAD model is never persisted onto the template for the next session.
             # turn_detector is the shared (stateless) Smart Turn instance, if warmed.
             setup_kwargs={
-                **{k: v for k, v in vars(args.vad_handler_kwargs).items() if k not in UNUSED_VAD_OPTIONS},
+                **vars(settings.speech),
                 "vad_model": self._new_vad_model(),
                 "turn_detector": self._smart_turn,
             },
@@ -406,50 +379,26 @@ class HandlerFactory:
             setup_kwargs={
                 "text_output_queue": text_output_queue,
                 "should_listen": should_listen,
-                "label_format": speaker_args.speaker_id_label_format if speaker_args.speaker_id_enabled else "",
+                "label_format": speaker_args.label_format if speaker_args.enabled else "",
             },
         )
 
-        stt = get_stt_handler(
-            module_kwargs,
-            stop_event,
-            spoken_prompt_queue,
-            stt_output_queue,
-            args.remote_openai_stt_handler_kwargs,
-            speaker_client=speaker_client if speaker_args.speaker_id_enabled else None,
-            speaker_timeout=speaker_args.speaker_id_timeout,
-            diarize_enabled=speaker_args.speaker_diarize_enabled and speaker_client is not None,
-        )
-
-        lm = get_llm_handler(
-            module_kwargs,
-            stop_event,
-            text_prompt_queue,
-            lm_response_queue,
-            args.responses_api_language_model_handler_kwargs,
-        )
-
-        from speech_to_speech.LLM.lm_output_processor import LMOutputProcessor
-
-        lm_processor = LMOutputProcessor(
+        speakers: dict[str, Any] = {}
+        if speaker_client is not None and speaker_args.enabled:
+            speakers.update(speaker_client=speaker_client, speaker_timeout=speaker_args.timeout)
+        if speaker_client is not None and speaker_args.diarize_enabled:
+            speakers["diarize_enabled"] = True
+        stt = build_stt(settings, stop_event, spoken_prompt_queue, stt_output_queue, **speakers)
+        lm = build_llm(settings, stop_event, text_prompt_queue, lm_response_queue)
+        reply_router = ReplyRouter(
             stop_event,
             queue_in=lm_response_queue,
             queue_out=lm_processed_queue,
-            setup_kwargs={"text_output_queue": text_output_queue},
+            setup_kwargs={"to_client": text_output_queue},
         )
+        tts = build_tts(settings, stop_event, lm_processed_queue, send_audio_chunks_queue, should_listen)
 
-        tts = get_tts_handler(
-            module_kwargs,
-            stop_event,
-            lm_processed_queue,
-            send_audio_chunks_queue,
-            should_listen,
-            args.remote_openai_tts_handler_kwargs,
-            args.elevenlabs_tts_handler_kwargs,
-            args.minimax_tts_handler_kwargs,
-        )
-
-        core_handlers: list[Any] = [vad, stt, transcription_notifier, lm, lm_processor, tts]
+        core_handlers: list[Any] = [vad, stt, transcription_notifier, lm, reply_router, tts]
 
         return SessionPipeline(
             session_id=session_id,
@@ -471,7 +420,7 @@ class HandlerFactory:
                 enabled=AEC_ENABLED,
                 backend=AEC_BACKEND,
             ),
-            speaker_client=speaker_client if speaker_args.speaker_diarize_enabled else None,
+            speaker_client=speaker_client if speaker_args.diarize_enabled else None,
             handlers=core_handlers,
             # daemon=True: a per-session handler is torn down at disconnect; if one
             # is briefly stuck in a blocking call it must never hold up process exit.
@@ -484,7 +433,7 @@ class HandlerFactory:
         """The concurrent-session cap to enforce, forcing 1 when an in-process
         model is selected (multi-session needs the model behind a serving
         endpoint, not in this process)."""
-        local = local_model_selected(self.args.module_kwargs)
+        local = local_model_selected(self.settings.server)
         if local is not None and S2S_MAX_SESSIONS > 1:
             logger.warning(
                 "S2S_MAX_SESSIONS=%d ignored: in-process model selected (%s). Forcing 1 — run the "
@@ -502,9 +451,7 @@ class HandlerFactory:
         factory, so this carries no queues — only server + service config."""
         from speech_to_speech.api.openai_realtime.server import RealtimeServer
 
-        args = self.args
-        module_kwargs = args.module_kwargs
-        chat_size = vars(args.responses_api_language_model_handler_kwargs).get("chat_size", 10)
+        server = self.settings.server
 
         max_sessions = self.effective_max_sessions()
         if max_sessions > 1:
@@ -516,19 +463,19 @@ class HandlerFactory:
         # cost low and avoids the cold first-connect spike.
         self.prewarm_vad()
         self.prewarm_smart_turn()
-        if self.catalog is None or module_kwargs.server_api_key:  # else nobody can reach the .env model
+        if self.catalog is None or server.server_api_key:  # else nobody can reach the .env model
             self.prewarm_llm()
         self.prewarm_models()
 
         return RealtimeServer(
             stop_event=Event(),
             session_factory=self,
-            host=module_kwargs.host,
-            port=module_kwargs.port,
-            chat_size=chat_size,
-            server_api_key=module_kwargs.server_api_key,
+            host=server.host,
+            port=server.port,
+            chat_size=self.settings.llm.chat_size,
+            server_api_key=server.server_api_key,
             speaker_client=self.speaker_client,
-            speaker_diarize_enabled=self.speaker_args.speaker_diarize_enabled,
+            speaker_diarize_enabled=self.speaker_args.diarize_enabled,
             max_sessions=max_sessions,
             catalog=self.catalog,
             management=self.management,

@@ -134,7 +134,7 @@ class SessionPipeline:
 ```
 
 `HandlerFactory` is the parsed CLI/env args captured once at startup
-(`ParsedArguments` + the `get_stt_handler`/`get_llm_handler`/`get_tts_handler`
+(today `Settings` + `build_stt`/`build_llm`/`build_tts`; then `ParsedArguments` + the `get_stt_handler`/`get_llm_handler`/`get_tts_handler`
 dispatchers refactored to take queues as parameters — they already do, they just
 need to be callable per-session instead of once).
 

@@ -7,7 +7,7 @@
 """Single source of truth for inter-component pipeline messages.
 
 Typed :class:`PipelineMessage` subclasses replace the ad-hoc tuples that
-previously flowed between STT, LLM, LMOutputProcessor and TTS stages.
+previously flowed between STT, LLM, ReplyRouter and TTS stages.
 Binary sentinels carried on the audio/output queue are plain ``bytes``
 constants.
 """
@@ -132,7 +132,7 @@ class SpeakerCorrection(PipelineMessage):
     segments: list[SpeakerSpan] = Field(default_factory=list)
 
 
-# ── LLM → LMOutputProcessor ──────────────────────────────────────────
+# ── LLM → ReplyRouter ──────────────────────────────────────────
 
 
 class LLMResponseChunk(PipelineMessage):
@@ -161,7 +161,7 @@ class EndOfResponse(PipelineMessage):
     tag: Literal["end_of_response"] = "end_of_response"
 
 
-# ── LMOutputProcessor → TTS ──────────────────────────────────────────
+# ── ReplyRouter → TTS ──────────────────────────────────────────
 
 
 class TTSInput(PipelineMessage):

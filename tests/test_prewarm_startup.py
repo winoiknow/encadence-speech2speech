@@ -50,13 +50,13 @@ def test_llm_warmup_per_session_override_warms_each(monkeypatch):
 def test_prewarm_smart_turn_skipped_when_not_smart_turn():
     f = HandlerFactory.__new__(HandlerFactory)  # bypass heavy __init__
     f._smart_turn = None
-    f.args = SimpleNamespace(vad_handler_kwargs=SimpleNamespace(turn_detection="vad"))
+    f.settings = SimpleNamespace(speech=SimpleNamespace(turn_detection="vad"))
     f.prewarm_smart_turn()
     assert f._smart_turn is None  # not loaded for plain VAD
 
 
 def test_prewarm_llm_skipped_for_non_responses_backend():
     f = HandlerFactory.__new__(HandlerFactory)
-    f.args = SimpleNamespace(module_kwargs=SimpleNamespace(llm_backend="transformers"))
+    f.settings = SimpleNamespace(server=SimpleNamespace(llm_backend="transformers"))
     # Must return early without constructing anything / raising.
     f.prewarm_llm()

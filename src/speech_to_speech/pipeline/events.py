@@ -7,7 +7,7 @@
 """Typed events flowing on ``text_output_queue``.
 
 These are internal pipeline events produced by VAD, TranscriptionNotifier, and
-LMOutputProcessor, consumed by the realtime ``WebSocketRouter`` send-loop and
+ReplyRouter, consumed by the realtime ``WebSocketRouter`` send-loop and
 ``RealtimeService.dispatch_pipeline_event``.  They replace the raw ``dict``
 literals that were previously put on the queue.
 """
@@ -89,7 +89,7 @@ class TranscriptionCorrectedEvent(PipelineEvent):
     transcript: Optional[str] = None
 
 
-# ── LLM output events (LMOutputProcessor) ────────────────────────────
+# ── LLM output events (ReplyRouter) ────────────────────────────
 
 
 class AssistantTextEvent(PipelineEvent):

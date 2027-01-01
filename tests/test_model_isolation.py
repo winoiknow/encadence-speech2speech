@@ -15,10 +15,10 @@ import numpy as np
 import pytest
 import websockets
 
-from speech_to_speech import s2s_pipeline
 from speech_to_speech.management.setup import prepare
 from speech_to_speech.model_catalog import load_catalog
 from speech_to_speech.pipeline.session_pipeline import HandlerFactory
+from speech_to_speech.settings import read_settings
 from speech_to_speech.utils.thread_manager import ThreadManager
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -45,15 +45,7 @@ class Rig:
         monkeypatch.setattr("sys.argv", ["s2s", "--host", "127.0.0.1", "--port", str(port), *(env_model or [])])
         monkeypatch.delenv("SERVER_API_KEY", raising=False)
         monkeypatch.setattr("speech_to_speech.pipeline.session_pipeline.S2S_MAX_SESSIONS", 32)
-        args = s2s_pipeline.parse_arguments()
-        s2s_pipeline.prepare_all_args(
-            args.module_kwargs,
-            args.responses_api_language_model_handler_kwargs,
-            args.remote_openai_stt_handler_kwargs,
-            args.remote_openai_tts_handler_kwargs,
-            args.elevenlabs_tts_handler_kwargs,
-            args.minimax_tts_handler_kwargs,
-        )
+        args = read_settings()
         if managed is None:
             self.factory = HandlerFactory(args, load_catalog(str(path)))
         else:

@@ -4,7 +4,7 @@
 
 # CPU-only image for the remote-only realtime build.
 # No CUDA and no local STT/TTS/LLM model packages (parakeet/qwen3/mlx/kokoro/…).
-# transformers is kept (Smart Turn's WhisperFeatureExtractor + HfArgumentParser);
+# transformers is kept (Smart Turn's WhisperFeatureExtractor);
 # all STT/TTS/LLM inference is delegated to external HTTP services.
 
 # ── Stage 1: build the WebRTC AEC3 wheel (pure-Rust crate `aec3`, via PyO3/maturin) ──
@@ -74,7 +74,7 @@ COPY . /app
 RUN pip install --no-deps -e .
 
 # ── Download NLTK punkt_tab tokenizer (needed for sentence splitting) ──
-RUN python -c "import nltk; nltk.download('punkt_tab'); nltk.download('averaged_perceptron_tagger_eng')"
+RUN python -c "import nltk; nltk.download('punkt_tab')"
 
 EXPOSE 8765 8766
 

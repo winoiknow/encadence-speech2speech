@@ -5,8 +5,8 @@ import threading
 import pytest
 
 import speech_to_speech.LLM.responses_api_language_model as llm_module
-from speech_to_speech import s2s_pipeline
 from speech_to_speech.pipeline.session_pipeline import HandlerFactory
+from speech_to_speech.settings import read_settings
 
 SESSIONS = 6
 
@@ -15,16 +15,8 @@ SESSIONS = 6
 def test_parallel_builds_keep_their_own_controls(monkeypatch, tts):
     monkeypatch.setattr("sys.argv", ["s2s", "--tts", tts, "--responses_api_api_key", "x"])
     monkeypatch.setattr(llm_module, "_warmed", True)  # no network call
-    args = s2s_pipeline.parse_arguments()
-    s2s_pipeline.prepare_all_args(
-        args.module_kwargs,
-        args.responses_api_language_model_handler_kwargs,
-        args.remote_openai_stt_handler_kwargs,
-        args.remote_openai_tts_handler_kwargs,
-        args.elevenlabs_tts_handler_kwargs,
-        args.minimax_tts_handler_kwargs,
-    )
-    factory = HandlerFactory(args)
+    settings = read_settings()
+    factory = HandlerFactory(settings)
 
     # Hold every build after its controls are assigned, so the builds always overlap.
     barrier = threading.Barrier(SESSIONS, timeout=30)
@@ -51,4 +43,4 @@ def test_parallel_builds_keep_their_own_controls(monkeypatch, tts):
         assert lm.cancel_scope is p.cancel_scope
         assert tts_handler.cancel_scope is p.cancel_scope
     # The shared settings stay clean, so nothing leaks into the next session.
-    assert "cancel_scope" not in vars(args.responses_api_language_model_handler_kwargs)
+    assert "cancel_scope" not in vars(settings.llm)
