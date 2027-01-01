@@ -73,7 +73,7 @@ def _validate_default_handler_imports() -> None:
         "speech_to_speech.TTS.remote_openai_tts_handler",
         "speech_to_speech.TTS.elevenlabs_tts_handler",
         "speech_to_speech.TTS.minimax_tts_handler",
-        "speech_to_speech.VAD.vad_handler",
+        "speech_to_speech.VAD.speech_detector",
     ]
     for module_name in default_handler_modules:
         importlib.import_module(module_name)
@@ -92,8 +92,6 @@ def main() -> None:
         "numpy",
         "openai",
         "scipy",
-        "torch",
-        "torchaudio",
         "transformers",
         "uvicorn",
         "websockets",

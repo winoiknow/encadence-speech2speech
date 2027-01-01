@@ -8,7 +8,6 @@ which keeps its own license.
 | Work | Where | License | Copyright |
 |---|---|---|---|
 | [huggingface/speech-to-speech](https://github.com/huggingface/speech-to-speech) | The project this one started from (v0.2.8, May 2026). Files that came from it and were changed say so at the top. | Apache 2.0 | 2024 The HuggingFace Inc. team |
-| [Silero VAD](https://github.com/snakers4/silero-vad) | `src/speech_to_speech/VAD/vad_iterator.py`, `int2float` in `utils/utils.py` | MIT ([text](src/speech_to_speech/VAD/models/LICENSE.silero-vad)) | 2020-present Silero Team |
 
 ## Models
 

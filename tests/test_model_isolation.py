@@ -11,8 +11,8 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
-import torch
 import websockets
 
 from speech_to_speech import s2s_pipeline
@@ -32,7 +32,7 @@ class LoudnessVAD:
         pass
 
     def __call__(self, x, _rate):
-        return torch.tensor(1.0 if x.abs().max() > 0.01 else 0.0)
+        return 1.0 if np.abs(x).max() > 0.01 else 0.0
 
 
 class Rig:

@@ -23,7 +23,8 @@ FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    TRANSFORMERS_NO_ADVISORY_WARNINGS=1
 
 WORKDIR /app
 
@@ -34,16 +35,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
     && rm -rf /var/lib/apt/lists/*
 
-# ── Install a CPU-only torch first so the later package installs don't pull CUDA ──
-# Using the PyTorch CPU index avoids downloading the GPU wheel (~2 GB).
-RUN pip install --index-url https://download.pytorch.org/whl/cpu \
-        torch==2.4.0 \
-        torchaudio==2.4.0
-
-# ── Install the runtime deps (CPU torch already installed above) ──
-# These mirror pyproject's dependency list; we install them explicitly so the
-# `pip install --no-deps -e .` below adds only the package itself and never pulls
-# a CUDA torch wheel over the CPU build.
+# ── Install the runtime deps ──
+# These mirror pyproject's dependency list. Installing them before the source is
+# copied keeps this layer cached when only the code changes.
 RUN pip install \
         "cryptography>=43" \
         "fastapi>=0.115.0" \

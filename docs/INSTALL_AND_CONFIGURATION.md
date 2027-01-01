@@ -420,7 +420,7 @@ With `SERVER_API_KEY` set, both need `Authorization: Bearer <key>`, otherwise th
 | `GET /v1/sessions` | `{count, max_sessions, sessions:[…]}` — per-session state (speaking/thinking/listening/idle), age, idle time, turn count, per-session usage |
 | `GET /v1/usage` | Cumulative usage plus `active_sessions` and a `per_session` breakdown |
 
-Handler threads are tagged with a short session id (e.g. `VADHandler-2af96330`) so
+Handler threads are tagged with a short session id (e.g. `SpeechDetector-2af96330`) so
 log lines and stack dumps are attributable to the right session.
 
 ---

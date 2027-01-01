@@ -9,7 +9,7 @@ from threading import Event
 import numpy as np
 from common import speech, to_24k
 from speech_to_speech.api.openai_realtime.service import RealtimeService
-from speech_to_speech.VAD.vad_handler import VADHandler
+from speech_to_speech.VAD.speech_detector import SpeechDetector
 
 logging.disable(logging.CRITICAL)
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 60
@@ -21,7 +21,7 @@ sid = service.register()
 fmt = {"format": {"type": "audio/pcm", "rate": 24000}}
 service.handle_session_update(sid, service.parse_client_event({"type": "session.update", "session": {"type": "realtime", "audio": {"input": fmt, "output": fmt}}}))
 listen = Event(); listen.set()
-vad = VADHandler(Event(), Queue(), Queue(), setup_args=(listen,), setup_kwargs={"text_output_queue": Queue()})
+vad = SpeechDetector(Event(), Queue(), Queue(), setup_args=(listen,), setup_kwargs={"text_output_queue": Queue()})
 cfg = service._state(sid).runtime_config
 cost, clock, utterances = defaultdict(float), time.process_time, []
 for m in messages:
