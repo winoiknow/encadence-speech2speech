@@ -4,6 +4,20 @@ All notable changes to this fork of [huggingface/speech-to-speech](https://githu
 
 ---
 
+## [Unreleased]
+
+### Removed
+
+- Code left over from the local models that nothing used anymore: the parser for tool calls written as text, the MLX lock,
+  an image helper, and the folder READMEs about the removed models.
+- `scripts/benchmark_stt.py`, `benchmark_tts.py` and `listen_and_play.py`, which needed the removed models and socket
+  mode. Use `bench_tts.py` and `listen_and_play_realtime.py` instead.
+
+### Added
+
+- `THIRD_PARTY_NOTICES.md` lists the outside models and libraries with their licenses. Files that came from Hugging Face
+  and were changed here now say so.
+
 ## [0.9.0] — 2026-12-31
 
 This release also contains 0.7.1 and 0.8.0, which weren't published on their own.

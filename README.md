@@ -284,3 +284,5 @@ CHANGELOG.md             change history
 Apache 2.0 — same as the upstream project.  
 Copyright 2024 The HuggingFace Inc. team (original work).  
 Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group).
+
+The models and libraries this project uses keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

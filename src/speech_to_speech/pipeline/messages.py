@@ -1,3 +1,9 @@
+# Copyright 2024 The HuggingFace Inc. team
+# Licensed under the Apache License, Version 2.0 (the "License").
+# See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+
 """Single source of truth for inter-component pipeline messages.
 
 Typed :class:`PipelineMessage` subclasses replace the ad-hoc tuples that

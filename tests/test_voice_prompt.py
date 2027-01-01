@@ -1,5 +1,9 @@
-from speech_to_speech.LLM.tool_call.function_tool import FunctionTool
-from speech_to_speech.LLM.tool_call.tool_prompt import build_tool_system_prompt
+# Copyright 2024 The HuggingFace Inc. team
+# Licensed under the Apache License, Version 2.0 (the "License").
+# See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+
 from speech_to_speech.LLM.voice_prompt import build_voice_system_prompt
 
 
@@ -19,19 +23,3 @@ def test_voice_prompt_preserves_idle_action_escape_hatch():
 
     assert "idle behavior" in prompt
     assert "idle action" in prompt
-
-
-def test_local_tool_prompt_forbids_multiple_tool_calls():
-    prompt = build_tool_system_prompt(
-        [
-            FunctionTool(
-                type="function",
-                name="dance",
-                description="Dance once.",
-                parameters={"type": "object", "properties": {}},
-            )
-        ]
-    )
-
-    assert "Only one tool call may appear in a response." in prompt
-    assert "Multiple tool calls can live" not in prompt

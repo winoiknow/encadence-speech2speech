@@ -1,6 +1,8 @@
-# Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
+# Copyright 2024 The HuggingFace Inc. team
 # Licensed under the Apache License, Version 2.0 (the "License").
 # See the LICENSE file in the repository root for the full license text.
+#
+# Modifications Copyright 2026 winoiknow (Eric Alborn, Anteon Group)
 #
 # Multi-session Phase A: extract the per-connection pipeline into a single
 # owning object. This is a pure refactor — `HandlerFactory.build()` reproduces
